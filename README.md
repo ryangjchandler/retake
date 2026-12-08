@@ -2,12 +2,14 @@
 
 A local video editor for putting screen recordings together. Line up your takes, cut out the mistakes, add fades, and export one file without losing quality.
 
+![Retake with a clip selected on the timeline](docs/screenshot.png)
+
 To set it up, see [INSTALL.md](INSTALL.md).
 
 ## What it does
 
 - **Edit takes into one video.** Add a folder of recordings and they go on the timeline in file-name order. Scrub frame by frame, split, trim, reorder, and undo anything.
-- **Fade in and out.** Drag the white dots at the top corners of a clip, or type exact lengths in the right-hand panel.
+- **Fade in and out.** Hover a clip and drag the white dots at its top corners, or type exact lengths in the right-hand panel.
 - **Crop every clip at once**, for example to hide the macOS menu bar.
 - **Clean up your voice.** Turn down rumble, plosive pops, and breaths in the export. **Preview 5 s** lets you hear the result first.
 - **Save presets** of your crop, fades, voice cleanup, and export settings, and apply them to any project in one step.
@@ -26,6 +28,7 @@ To set it up, see [INSTALL.md](INSTALL.md).
 | Delete | Delete the selected clip |
 | ⌘Z / ⇧⌘Z | Undo / redo |
 | + / − | Zoom the timeline (⌘ and scroll also zoom) |
+| ? | Show all shortcuts |
 
 ## Quality
 
