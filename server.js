@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 /**
- * Local video editor. Serves the editor UI and a small JSON API that probes,
+ * Retake, a local video editor. Serves the editor UI and a small JSON API that probes,
  * previews, and renders the original clips with ffmpeg.
  *
- *   node video-editor/server.js [--port 4777] [--host 127.0.0.1]
+ *   node server.js [--port 4777] [--host 127.0.0.1]
  */
 import { spawn } from 'node:child_process';
 import { createReadStream } from 'node:fs';
@@ -312,5 +312,5 @@ try {
 }
 
 server.listen(PORT, HOST, () => {
-    console.log(`Video editor running at http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT}`);
+    console.log(`Retake running at http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT}`);
 });

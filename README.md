@@ -1,18 +1,18 @@
-# Video editor
+# Retake
 
-A small local editor for putting episode recordings together: line up clips, cut out mistakes, add fades, and export one file without throwing away quality.
+A small local video editor for putting episode recordings together: line up clips, cut out mistakes, add fades, and export one file without throwing away quality.
 
 ## Running it
 
 You need Node 20 or newer and ffmpeg (`brew install ffmpeg`).
 
-From the repository root:
+In this folder:
 
 ```sh
-npm run editor
+npm start
 ```
 
-Then open http://127.0.0.1:4777. Use `npm run editor -- --port 5000` to change the port. Set `FFMPEG_PATH` and `FFPROBE_PATH` if ffmpeg is not on your `PATH`.
+Then open http://127.0.0.1:4777. Use `npm start -- --port 5000` to change the port. There are no dependencies to install. Set `FFMPEG_PATH` and `FFPROBE_PATH` if ffmpeg is not on your `PATH`.
 
 ## Editing
 
@@ -23,7 +23,7 @@ Click **Add…** and pick clips, or use **Add whole folder** to bring in a folde
 - Drag the white dots at the top corners of a clip to set its fade in and fade out, or type exact lengths in the panel on the right. **Apply these fades to every clip** copies them to the whole timeline.
 - Drag clips in from the bin, or double-click one to append it.
 - **Crop all clips** in the right-hand panel trims pixels off every clip, for example the macOS menu bar from the top. Clicking into the fields shows the whole frame with the cropped area dimmed.
-- **Presets** in the top bar save the crop, the fades from **Apply these fades to every clip**, and the export format and file type, so you can apply them to any project in one step. They are stored in `video-editor/presets/`.
+- **Presets** in the top bar save the crop, the fades from **Apply these fades to every clip**, and the export format and file type, so you can apply them to any project in one step. They are stored in `presets/`.
 - **Rename** next to **New** renames the current project.
 - **Voice cleanup** in the right-hand panel turns down rumble (low cut), the low-frequency thump of "p" and "b" sounds (plosives), and breaths between phrases. It applies to exports only; **Preview 5 s** plays five seconds from the playhead with it applied. Thresholds follow each recording's measured speech level, so the same setting suits quiet and loud takes. Breaths are turned down rather than cut to silence. Presets save these settings too.
 
@@ -38,11 +38,11 @@ Click **Add…** and pick clips, or use **Add whole folder** to bring in a folde
 | ⌘Z / ⇧⌘Z | Undo / redo |
 | + / − | Zoom the timeline (⌘ and scroll also zoom) |
 
-Projects save on their own to `video-editor/projects/` and keep paths to your original files, which are never changed. Thumbnails, waveforms, and preview copies are cached in `video-editor/.cache/`, which you can delete at any time.
+Projects save on their own to `projects/` and keep paths to your original files, which are never changed. Thumbnails, waveforms, and preview copies are cached in `.cache/`, which you can delete at any time.
 
 ## Uploading to Bunny Stream
 
-Tick **Upload to Bunny Stream when the export finishes** in the Export dialog. The first time, **Set up…** asks for the library ID and the library's API key (Bunny dashboard: Stream, your library, API). The key is checked when you save it and stays in `video-editor/settings.json`, which git ignores. Setting `BUNNY_STREAM_API_KEY` and `BUNNY_LIBRARY_ID` in the environment works too.
+Tick **Upload to Bunny Stream when the export finishes** in the Export dialog. The first time, **Set up…** asks for the library ID and the library's API key (Bunny dashboard: Stream, your library, API). The key is checked when you save it and stays in `settings.json`, which git ignores. Setting `BUNNY_STREAM_API_KEY` and `BUNNY_LIBRARY_ID` in the environment works too.
 
 The upload runs in the editor's server, so you can close the dialog, switch projects, or reload the page while it goes. The top bar shows its progress, then Bunny's encoding progress, and a message when the video is ready. Uploads resume from the last chunk after a dropped connection. Cancelling an upload removes the unfinished video from Bunny. Stopping the editor stops any upload in progress.
 

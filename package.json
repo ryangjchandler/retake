@@ -1,5 +1,5 @@
 {
-    "name": "video-editor",
+    "name": "retake",
     "private": true,
     "type": "module",
     "description": "Local editor for joining, cutting, and fading screen recordings without recompressing them",

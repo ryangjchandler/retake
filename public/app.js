@@ -1,4 +1,4 @@
-// Video editor UI. The timeline is a list of clips played back to back; each
+// Retake UI. The timeline is a list of clips played back to back; each
 // clip is a frame-aligned [in, out) range of a source file plus fade lengths.
 // The preview plays the source files (or a proxy) in the browser; exports are
 // rendered by the server from the originals.
@@ -1923,7 +1923,7 @@ function openBunnySettings() {
     $('bunny-key').placeholder = bunny.configured ? 'Saved. Leave blank to keep it.' : 'Library API key';
     $('bunny-settings-note').textContent = bunny.fromEnv
         ? 'BUNNY_STREAM_API_KEY is set in the environment, so the editor uses that key.'
-        : 'The key stays on this computer in video-editor/settings.json. The browser never sees it.';
+        : 'The key stays on this computer in settings.json in the Retake folder. The browser never sees it.';
     $('bunny-settings').showModal();
 }
 
