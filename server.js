@@ -5,6 +5,7 @@
  *
  *   node server.js [--port 4777] [--host 127.0.0.1]
  */
+import './lib/env.js';
 import { spawn } from 'node:child_process';
 import { createReadStream } from 'node:fs';
 import fs from 'node:fs/promises';
@@ -19,10 +20,10 @@ import { bunnyStatus, cancelUpload, dismissUpload, listUploads, saveBunnySetting
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(ROOT, 'public');
-const PROJECTS = path.resolve(process.env.VIDEO_EDITOR_PROJECTS || path.join(ROOT, 'projects'));
-const PRESETS = path.resolve(process.env.VIDEO_EDITOR_PRESETS || path.join(ROOT, 'presets'));
-setCacheDir(path.resolve(process.env.VIDEO_EDITOR_CACHE || path.join(ROOT, '.cache')));
-setSettingsFile(path.resolve(process.env.VIDEO_EDITOR_SETTINGS || path.join(ROOT, 'settings.json')));
+const PROJECTS = path.resolve(process.env.RETAKE_PROJECTS || path.join(ROOT, 'projects'));
+const PRESETS = path.resolve(process.env.RETAKE_PRESETS || path.join(ROOT, 'presets'));
+setCacheDir(path.resolve(process.env.RETAKE_CACHE || path.join(ROOT, '.cache')));
+setSettingsFile(path.resolve(process.env.RETAKE_SETTINGS || path.join(ROOT, 'settings.json')));
 
 const args = process.argv.slice(2);
 const option = (name, fallback) => {
