@@ -493,8 +493,8 @@ function updateStage() {
     const loc = locate(state.time);
     if (!loc) {
         message = state.bin.length
-            ? 'Drag clips onto the timeline below, or use "Append all to timeline".'
-            : 'Add your recordings to get started.';
+            ? 'Drag clips onto the timeline below, or double-click one to append it.'
+            : 'Your edit plays here.';
     } else {
         const m = mediaOf(state.clips[loc.index]);
         if (m.missing) message = `File missing\n${m.path}`;
@@ -553,7 +553,7 @@ function pause() {
 const togglePlay = () => (state.playing ? pause() : play());
 
 function updatePlayButton() {
-    $('play').textContent = state.playing ? '❚❚' : '▶︎';
+    $('play').classList.toggle('playing', state.playing);
 }
 
 function tick() {
@@ -632,10 +632,29 @@ const ctx = canvas.getContext('2d');
 const scroller = $('timeline-scroll');
 const view = { width: 0, height: 0, pps: 1, contentWidth: 0, videoY: 0, videoH: 0, audioY: 0, audioH: 0 };
 const CURSORS = { ruler: 'pointer', trimStart: 'ew-resize', trimEnd: 'ew-resize', fadeIn: 'ew-resize', fadeOut: 'ew-resize', clip: 'grab', empty: 'default' };
-const LABEL_H = 18;
+const LABEL_H = 20;
+// Timeline colours, matching the palette in style.css.
+const C = {
+    bg: '#16171a',
+    lane: '#121315',
+    ruler: '#16171a',
+    tick: '#2f3137',
+    tickText: '#666b75',
+    faint: '#5f646d',
+    clip: '#1f2738',
+    clipMissing: '#3d1f22',
+    label: 'rgba(14, 15, 18, 0.86)',
+    labelText: '#dfe2e8',
+    audio: '#132620',
+    wave: '#3ecf8e',
+    select: '#f5c451',
+    accent: '#e5432d',
+};
+const FONT = '500 11px ui-sans-serif, system-ui, -apple-system, sans-serif';
 
 let drag = null; // the pointer drag in progress on the timeline
 let dropIndex = null; // insertion point while a clip is dragged in from the bin
+let hoverClip = null; // id of the clip under the pointer, to show its fade handles
 
 function layout() {
     view.width = canvas.clientWidth;
@@ -644,7 +663,8 @@ function layout() {
     if (drag) {
         view.pps = drag.pps;
     } else {
-        const fit = Math.max(1e-3, (view.width - PAD * 2) / Math.max(totalDuration(), 1));
+        // An empty timeline shows a minute, so the ruler reads in seconds.
+        const fit = Math.max(1e-3, (view.width - PAD * 2) / Math.max(totalDuration(), state.clips.length ? 1 : 60));
         const max = Math.max(fit, 400);
         view.pps = fit * Math.pow(max / fit, state.zoom / 1000);
     }
@@ -682,13 +702,13 @@ function render() {
     }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     layout();
-    ctx.fillStyle = '#141518';
+    ctx.fillStyle = C.bg;
     ctx.fillRect(0, 0, w, h);
     drawRuler();
     drawTracks();
     if (!state.clips.length) {
-        ctx.fillStyle = '#5d616b';
-        ctx.font = '12px system-ui, sans-serif';
+        ctx.fillStyle = C.faint;
+        ctx.font = '12px ui-sans-serif, system-ui, sans-serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText('Drag clips here from the bin, or double-click one to append it', w / 2, view.videoY + view.videoH / 2);
@@ -703,11 +723,11 @@ function drawRuler() {
     const step = steps.find((s) => s * view.pps >= 90) ?? 3600;
     const minor = step / 4;
 
-    ctx.fillStyle = '#1b1c20';
+    ctx.fillStyle = C.ruler;
     ctx.fillRect(0, 0, view.width, RULER);
-    ctx.strokeStyle = '#3a3d44';
-    ctx.fillStyle = '#8b8f98';
-    ctx.font = '11px ui-monospace, Menlo, monospace';
+    ctx.strokeStyle = C.tick;
+    ctx.fillStyle = C.tickText;
+    ctx.font = '10px ui-monospace, SFMono-Regular, Menlo, monospace';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     ctx.beginPath();
@@ -716,9 +736,9 @@ function drawRuler() {
         const t = i * minor;
         const x = Math.round(xOf(t)) + 0.5;
         const major = i % 4 === 0;
-        ctx.moveTo(x, major ? 4 : RULER - 6);
+        ctx.moveTo(x, major ? RULER - 10 : RULER - 5);
         ctx.lineTo(x, RULER);
-        if (major) ctx.fillText(step < 1 ? timecode(t) : fmtDuration(t), x + 4, 10);
+        if (major) ctx.fillText(step < 1 ? timecode(t).replace(/^00:/, '') : fmtDuration(t), x + 4, 9);
     }
     ctx.moveTo(0, RULER - 0.5);
     ctx.lineTo(view.width, RULER - 0.5);
@@ -732,7 +752,7 @@ function fadeHandleX(clip, x0, x1) {
 function drawTracks() {
     const starts = clipStarts();
     const { videoY: vy, videoH: vh, audioY: ay, audioH: ah } = view;
-    ctx.fillStyle = '#17181b';
+    ctx.fillStyle = C.lane;
     ctx.fillRect(0, vy, view.width, vh);
     ctx.fillRect(0, ay, view.width, ah);
 
@@ -741,13 +761,13 @@ function drawTracks() {
         const x0 = xOf(starts[i]);
         const x1 = xOf(starts[i] + durationOf(clip));
         if (x1 < -2 || x0 > view.width + 2) return;
-        const w = Math.max(1, x1 - x0 - 1);
+        const w = Math.max(1, x1 - x0 - 2);
         ctx.globalAlpha = drag?.type === 'move' && drag.clipId === clip.id ? 0.45 : 1;
 
         ctx.save();
         ctx.beginPath();
-        ctx.roundRect(x0 + 0.5, vy, w, vh, 4);
-        ctx.fillStyle = m.missing ? '#4a2224' : '#26324a';
+        ctx.roundRect(x0 + 1, vy, w, vh, 5);
+        ctx.fillStyle = m.missing ? C.clipMissing : C.clip;
         ctx.fill();
         ctx.clip();
         if (m.thumb?.complete && m.thumb.naturalWidth) {
@@ -756,42 +776,51 @@ function drawTracks() {
             const first = Math.max(x0, x0 + Math.floor(-x0 / tw) * tw);
             for (let x = first; x < Math.min(x1, view.width); x += tw) ctx.drawImage(m.thumb, x, vy + LABEL_H, tw, th);
         }
-        ctx.fillStyle = 'rgba(15, 17, 22, 0.88)';
-        ctx.fillRect(x0, vy, w + 1, LABEL_H);
-        ctx.fillStyle = '#d6d9e0';
-        ctx.font = '11px system-ui, sans-serif';
+        ctx.fillStyle = C.label;
+        ctx.fillRect(x0, vy, w + 2, LABEL_H);
+        // Keep the name between the two fade handles so they never overlap it.
+        const [handleIn, handleOut] = fadeHandleX(clip, x0, x1);
+        const labelX = Math.max(Math.max(x0, 0) + 8, handleIn + 10);
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(labelX, vy, Math.max(0, handleOut - 10 - labelX), LABEL_H);
+        ctx.clip();
+        ctx.fillStyle = C.labelText;
+        ctx.font = FONT;
         ctx.textAlign = 'left';
         ctx.textBaseline = 'middle';
-        const labelX = Math.max(Math.max(x0, 0) + 16, fadeHandleX(clip, x0, x1)[0] + 10);
-        ctx.fillText(m.missing ? `Missing: ${m.name}` : m.name, labelX, vy + LABEL_H / 2);
+        ctx.fillText(m.missing ? `Missing: ${m.name}` : m.name, labelX, vy + LABEL_H / 2 + 0.5);
+        ctx.restore();
         drawFades(clip, x0, x1, vy + LABEL_H, vh - LABEL_H);
         ctx.restore();
 
         ctx.save();
         ctx.beginPath();
-        ctx.roundRect(x0 + 0.5, ay, w, ah, 4);
-        ctx.fillStyle = '#183129';
+        ctx.roundRect(x0 + 1, ay, w, ah, 5);
+        ctx.fillStyle = C.audio;
         ctx.fill();
         ctx.clip();
         drawWave(clip, m, x0, x1, ay, ah);
         ctx.restore();
 
         if (clip.id === state.selected) {
-            ctx.strokeStyle = '#ffcf6b';
+            ctx.strokeStyle = C.select;
             ctx.lineWidth = 2;
             ctx.beginPath();
-            ctx.roundRect(x0 + 1.5, vy + 1, w - 2, vh - 2, 4);
-            ctx.roundRect(x0 + 1.5, ay + 1, w - 2, ah - 2, 4);
+            ctx.roundRect(x0 + 2, vy + 1, w - 2, vh - 2, 5);
+            ctx.roundRect(x0 + 2, ay + 1, w - 2, ah - 2, 5);
             ctx.stroke();
             ctx.lineWidth = 1;
         }
         if (x1 - x0 > 30 && !m.missing) {
-            for (const x of fadeHandleX(clip, x0, x1)) {
+            const active = clip.id === state.selected || clip.id === hoverClip;
+            const handles = fadeHandleX(clip, x0, x1).filter((_, i) => active || (i ? clip.fadeOut : clip.fadeIn) > 0);
+            for (const x of handles) {
                 ctx.beginPath();
-                ctx.arc(x, vy + LABEL_H / 2, 4.5, 0, Math.PI * 2);
+                ctx.arc(x, vy + LABEL_H / 2, 4, 0, Math.PI * 2);
                 ctx.fillStyle = '#fff';
                 ctx.fill();
-                ctx.strokeStyle = '#111';
+                ctx.strokeStyle = 'rgba(0, 0, 0, 0.6)';
                 ctx.stroke();
             }
         }
@@ -822,15 +851,15 @@ function drawFades(clip, x0, x1, y, h) {
 function drawWave(clip, m, x0, x1, y, h) {
     if (!m.peaks) {
         if (!m.missing && !m.hasAudio) {
-            ctx.fillStyle = '#5d616b';
-            ctx.font = '11px system-ui, sans-serif';
+            ctx.fillStyle = C.faint;
+            ctx.font = FONT;
             ctx.fillText('No audio', Math.max(x0, 0) + 8, y + h / 2);
         }
         return;
     }
     const mid = y + h / 2;
     const fadeAudio = clip.fadeAudio !== false;
-    ctx.fillStyle = '#4fd1a1';
+    ctx.fillStyle = C.wave;
     for (let x = Math.max(Math.floor(x0), 0); x < Math.min(x1, view.width); x++) {
         const t0 = (x - x0) / view.pps;
         const t1 = (x + 1 - x0) / view.pps;
@@ -849,18 +878,18 @@ function drawMarker() {
     const index = drag?.type === 'move' ? drag.insert : dropIndex;
     if (index == null) return;
     const x = Math.round(xOf(boundaries()[index]));
-    ctx.fillStyle = '#ffcf6b';
+    ctx.fillStyle = C.select;
     ctx.fillRect(x - 1, view.videoY - 3, 3, view.audioY + view.audioH - view.videoY + 6);
 }
 
 function drawPlayhead() {
     const x = Math.round(xOf(state.time)) + 0.5;
-    ctx.strokeStyle = '#e43b25';
+    ctx.strokeStyle = C.accent;
     ctx.beginPath();
     ctx.moveTo(x, 0);
     ctx.lineTo(x, view.height);
     ctx.stroke();
-    ctx.fillStyle = '#e43b25';
+    ctx.fillStyle = C.accent;
     ctx.beginPath();
     ctx.moveTo(x - 6, 0);
     ctx.lineTo(x + 6, 0);
@@ -955,10 +984,21 @@ canvas.addEventListener('pointerdown', (e) => {
     requestRender();
 });
 
+canvas.addEventListener('pointerleave', () => {
+    hoverClip = null;
+    requestRender();
+});
+
 canvas.addEventListener('pointermove', (e) => {
     const { x, y } = localPoint(e);
     if (!drag) {
-        canvas.style.cursor = CURSORS[hit(x, y).type];
+        const target = hit(x, y);
+        canvas.style.cursor = CURSORS[target.type];
+        const hovered = target.index == null ? null : state.clips[target.index].id;
+        if (hovered !== hoverClip) {
+            hoverClip = hovered;
+            requestRender();
+        }
         return;
     }
     const dx = x - drag.startX;
@@ -1066,6 +1106,7 @@ function zoomTo(zoom, anchorX = xOf(state.time)) {
     const t = tOf(anchorX);
     state.zoom = clamp(Math.round(zoom), 0, 1000);
     $('zoom').value = state.zoom;
+    paintRange($('zoom'));
     layout();
     scroller.scrollLeft = PAD + t * view.pps - anchorX;
     requestRender();
@@ -1232,6 +1273,29 @@ function el(tag, props = {}, ...children) {
     return node;
 }
 
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+/** An icon from the sprite in index.html. */
+function icon(name) {
+    const svg = document.createElementNS(SVG_NS, 'svg');
+    svg.setAttribute('class', 'i');
+    const use = document.createElementNS(SVG_NS, 'use');
+    use.setAttribute('href', `#i-${name}`);
+    svg.append(use);
+    return svg;
+}
+
+/** Fills a range input's track up to its value. */
+function paintRange(input) {
+    const min = Number(input.min) || 0;
+    const max = Number(input.max) || 100;
+    input.style.setProperty('--fill', `${((Number(input.value) - min) / (max - min || 1)) * 100}%`);
+}
+
+document.addEventListener('input', (e) => {
+    if (e.target.type === 'range') paintRange(e.target);
+});
+
 function renderBin() {
     $('media-list').replaceChildren(...state.bin.map((id) => binItem(state.media.get(id))));
     $('media-list').hidden = !state.bin.length;
@@ -1248,12 +1312,12 @@ function binItem(m) {
         el('div', { className: 'badge' }));
     info.style.minWidth = '0';
 
-    const add = el('button', { textContent: '+', title: 'Append to timeline' });
+    const add = el('button', { className: 'btn-icon ghost', title: 'Append to timeline' }, icon('plus'));
     add.onclick = (e) => {
         e.stopPropagation();
         appendMedia([m.id]);
     };
-    const remove = el('button', { textContent: '×', title: 'Remove from clips' });
+    const remove = el('button', { className: 'btn-icon ghost', title: 'Remove from clips' }, icon('x'));
     remove.onclick = (e) => {
         e.stopPropagation();
         const uses = state.clips.filter((clip) => clip.mediaId === m.id).length;
@@ -1300,7 +1364,7 @@ function renderInspector() {
     const clip = selectedClip();
     $('inspector').hidden = !clip;
     $('inspector-empty').hidden = Boolean(clip);
-    $('inspector-title').textContent = clip ? 'Clip' : 'Help';
+    paintRange($('zoom'));
     if (!clip) return;
 
     const m = mediaOf(clip);
@@ -1315,6 +1379,7 @@ function renderInspector() {
         range.max = String(Math.min(5, Math.max(0.05, d)));
         range.value = String(clip[key]);
         if (document.activeElement !== $(id)) $(id).value = String(Math.round(clip[key] * 100) / 100);
+        paintRange(range);
     }
     $('fade-audio').checked = clip.fadeAudio !== false;
 }
@@ -1378,6 +1443,7 @@ function renderCrop() {
         input.value = String(even(state.crop[side] * size));
     }
     $('crop-reset').disabled = !hasCrop();
+    $('tab-crop').classList.toggle('on', hasCrop());
     if (!m) {
         $('crop-size').textContent = 'Add clips to crop them.';
         return;
@@ -1426,6 +1492,7 @@ function renderCleanup() {
     $('cleanup-plosives').value = state.cleanup.plosives;
     $('cleanup-breaths').value = state.cleanup.breaths;
     $('cleanup-preview').disabled = !hasCleanup() || Boolean(cleanupPreview?.loading);
+    $('tab-audio').classList.toggle('on', hasCleanup());
 }
 
 const setCleanup = (change) => edit(() => {
@@ -1629,7 +1696,7 @@ function renderBrowser() {
         const isVideo = item.type === 'video';
         const disabled = isVideo && !media;
         const li = el('li', {},
-            el('span', { className: 'kind', textContent: isVideo ? '▷' : '▸' }),
+            el('span', { className: 'kind' }, icon(isVideo ? 'film' : 'folder')),
             el('span', { className: 'ellipsis', textContent: isVideo ? item.name : `${item.name}/` }));
         li.classList.toggle('selected', browser.selected.has(item.path));
         li.classList.toggle('disabled', disabled);
@@ -2012,9 +2079,9 @@ function renderUploads() {
     const active = uploads.filter((u) => u.state === 'uploading' || u.state === 'encoding');
     const toggle = $('uploads-toggle');
     toggle.hidden = !uploads.length;
-    if (active.length === 1) toggle.textContent = `↑ ${shortUploadLabel(active[0])}`;
-    else if (active.length) toggle.textContent = `↑ ${active.length} uploads`;
-    else toggle.textContent = `Bunny uploads (${uploads.length})`;
+    const label = active.length === 1 ? shortUploadLabel(active[0])
+        : active.length ? `${active.length} uploads` : `Bunny uploads (${uploads.length})`;
+    toggle.replaceChildren(icon('upload'), label);
     if ($('uploads-panel').hidden) return;
 
     const rows = uploads.map((u) => {
@@ -2064,6 +2131,17 @@ $('append-all').addEventListener('click', () => appendMedia(state.bin));
 $('undo').addEventListener('click', undo);
 $('redo').addEventListener('click', redo);
 $('play').addEventListener('click', togglePlay);
+
+for (const tab of document.querySelectorAll('.tab')) {
+    tab.addEventListener('click', () => {
+        for (const t of document.querySelectorAll('.tab')) t.classList.toggle('active', t === tab);
+        for (const panel of document.querySelectorAll('.tab-panel')) panel.hidden = panel.dataset.tab !== tab.dataset.tab;
+    });
+}
+
+const openShortcuts = () => $('shortcuts').showModal();
+$('shortcuts-open').addEventListener('click', openShortcuts);
+$('shortcuts-open-2').addEventListener('click', openShortcuts);
 $('go-start').addEventListener('click', () => seek(0));
 $('go-end').addEventListener('click', () => seek(totalDuration()));
 $('frame-back').addEventListener('click', () => stepFrames(-1));
@@ -2146,6 +2224,7 @@ document.addEventListener('keydown', (e) => {
         '+': () => zoomTo(state.zoom + 100),
         '=': () => zoomTo(state.zoom + 100),
         '-': () => zoomTo(state.zoom - 100),
+        '?': openShortcuts,
         escape: () => {
             state.selected = null;
             renderInspector();
