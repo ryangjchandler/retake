@@ -21,6 +21,7 @@ const state = {
     exportSettings: {},
     crop: { top: 0, bottom: 0, left: 0, right: 0 }, // fractions of the frame, for every clip
     clipDefaults: { fadeIn: 0, fadeOut: 0, fadeAudio: true }, // fades new clips start with
+    cleanup: { lowCut: false, plosives: 'off', breaths: 'off' }, // voice cleanup on export
     cropEditing: false,
     lastPreset: '',
 };
@@ -126,6 +127,8 @@ function timecode(t) {
 
 const even = (value) => Math.round(value / 2) * 2;
 const NO_CROP = { top: 0, bottom: 0, left: 0, right: 0 };
+const NO_CLEANUP = { lowCut: false, plosives: 'off', breaths: 'off' };
+const hasCleanup = (c = state.cleanup) => c.lowCut || c.plosives !== 'off' || c.breaths !== 'off';
 
 /** The area of a frame left after cropping. Keep in sync with cropRect in lib/export.js. */
 function cropRect(m, crop = state.crop) {
@@ -249,6 +252,7 @@ function projectData() {
         })),
         export: state.exportSettings,
         crop: state.crop,
+        cleanup: state.cleanup,
         clipDefaults: state.clipDefaults,
         zoom: state.zoom,
         time: state.time,
@@ -312,6 +316,7 @@ async function loadProject(name) {
     // scaling back up; now an empty size means "the clips' own size".
     if ((data.version || 1) < 2) delete state.exportSettings.size;
     state.crop = { ...NO_CROP, ...data.crop };
+    state.cleanup = { ...NO_CLEANUP, ...data.cleanup };
     state.clipDefaults = { fadeIn: 0, fadeOut: 0, fadeAudio: true, ...data.clipDefaults };
     state.zoom = data.zoom || 0;
     state.time = clamp(data.time || 0, 0, totalDuration());
@@ -325,6 +330,7 @@ async function loadProject(name) {
     renderBin();
     renderInspector();
     renderCrop();
+    renderCleanup();
     updateUndo();
     showFrame();
     requestRender();
@@ -367,6 +373,9 @@ const players = [0, 1].map(() => {
 });
 let active = 0;
 let playIndex = -1;
+// The browser can't run the voice cleanup filters, so a preview plays audio
+// the server rendered alongside the muted picture.
+let cleanupPreview = null;
 
 // Scrubbing sends many seeks; only the latest waits while one is in flight.
 function applyPendingSeek(video) {
@@ -529,6 +538,7 @@ function pause() {
     if (!state.playing) return;
     state.playing = false;
     players.forEach((p) => p.pause());
+    stopCleanupPreview();
     // Land on a whole frame so the picture, timecode, and edits agree.
     const loc = locate(state.time);
     if (loc) {
@@ -568,6 +578,7 @@ function tick() {
     updateTimecode();
     followPlayhead();
     requestRender();
+    if (cleanupPreview && state.time >= cleanupPreview.end) return pause();
     requestAnimationFrame(tick);
 }
 
@@ -1070,7 +1081,7 @@ function followPlayhead() {
 
 const lastEdit = { key: null, at: 0 };
 
-const snapshot = () => JSON.stringify({ clips: state.clips, bin: state.bin, crop: state.crop });
+const snapshot = () => JSON.stringify({ clips: state.clips, bin: state.bin, crop: state.crop, cleanup: state.cleanup });
 
 /** Applies a change with undo. Changes with the same key in quick succession undo together. */
 function edit(fn, key = null) {
@@ -1093,6 +1104,7 @@ function afterEdit() {
     renderBin();
     renderInspector();
     renderCrop();
+    renderCleanup();
     updateUndo();
     saveSoon();
     showFrame();
@@ -1108,6 +1120,7 @@ function restore(from, to) {
     state.clips = data.clips;
     state.bin = data.bin;
     state.crop = data.crop;
+    state.cleanup = data.cleanup;
     lastEdit.key = null;
     afterEdit();
 }
@@ -1406,6 +1419,71 @@ $('crop-reset').addEventListener('click', () => edit(() => {
     state.crop = { ...NO_CROP };
 }));
 
+// ---------------------------------------------------------------- voice cleanup
+
+function renderCleanup() {
+    $('cleanup-lowcut').checked = state.cleanup.lowCut;
+    $('cleanup-plosives').value = state.cleanup.plosives;
+    $('cleanup-breaths').value = state.cleanup.breaths;
+    $('cleanup-preview').disabled = !hasCleanup() || Boolean(cleanupPreview?.loading);
+}
+
+const setCleanup = (change) => edit(() => {
+    state.cleanup = { ...state.cleanup, ...change };
+});
+$('cleanup-lowcut').addEventListener('change', (e) => setCleanup({ lowCut: e.target.checked }));
+$('cleanup-plosives').addEventListener('change', (e) => setCleanup({ plosives: e.target.value }));
+$('cleanup-breaths').addEventListener('change', (e) => setCleanup({ breaths: e.target.value }));
+
+function stopCleanupPreview() {
+    if (!cleanupPreview?.audio) return;
+    cleanupPreview.audio.pause();
+    URL.revokeObjectURL(cleanupPreview.audio.src);
+    players.forEach((p) => { p.muted = false; });
+    cleanupPreview = null;
+}
+
+async function previewCleanup() {
+    pause();
+    const loc = locate(state.time);
+    if (!loc) return toast('Add clips to the timeline first.');
+    const clip = state.clips[loc.index];
+    const m = mediaOf(clip);
+    if (!m.hasAudio) return toast(`${m.name} has no audio.`);
+    const start = clip.in + loc.offset;
+    const duration = Math.min(5, clip.out - start);
+    if (duration < 0.25) return toast('Move the playhead back from the end of the clip.');
+
+    cleanupPreview = { loading: true };
+    $('cleanup-preview').textContent = 'Rendering…';
+    renderCleanup();
+    let audio;
+    try {
+        const query = new URLSearchParams({ start, duration, cleanup: JSON.stringify(state.cleanup) });
+        const res = await fetch(`/api/media/${m.id}/cleanup-preview?${query}`);
+        if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || res.statusText);
+        audio = new Audio(URL.createObjectURL(await res.blob()));
+        await new Promise((resolve, reject) => {
+            audio.oncanplaythrough = resolve;
+            audio.onerror = () => reject(new Error('The browser could not play the preview'));
+        });
+    } catch (error) {
+        toast(`Could not preview the cleanup: ${error.message}`, 'error');
+        cleanupPreview = null;
+        return;
+    } finally {
+        $('cleanup-preview').textContent = 'Preview 5 s';
+    }
+    players.forEach((p) => { p.muted = true; });
+    cleanupPreview = { audio, end: loc.start + loc.offset + duration - 0.02 };
+    renderCleanup();
+    play();
+    if (!state.playing) return stopCleanupPreview();
+    audio.play().catch(() => {});
+}
+
+$('cleanup-preview').addEventListener('click', previewCleanup);
+
 // ---------------------------------------------------------------- presets
 
 let presets = [];
@@ -1443,6 +1521,14 @@ function describePreset(preset) {
     } else {
         parts.push('no crop');
     }
+    const cleanup = { ...NO_CLEANUP, ...preset.cleanup };
+    if (hasCleanup(cleanup)) {
+        const parts2 = [];
+        if (cleanup.lowCut) parts2.push('low cut');
+        if (cleanup.plosives !== 'off') parts2.push(`${cleanup.plosives} plosives`);
+        if (cleanup.breaths !== 'off') parts2.push(`${cleanup.breaths} breaths`);
+        parts.push(`cleanup: ${parts2.join(', ')}`);
+    }
     const fades = preset.clipDefaults || {};
     parts.push(fades.fadeIn || fades.fadeOut ? `fades ${fades.fadeIn || 0} s in, ${fades.fadeOut || 0} s out` : 'no fades');
     const ex = preset.export || {};
@@ -1458,7 +1544,7 @@ async function savePreset() {
     // recordings, so they stay per project; format and file type are shared.
     const { format, container } = state.exportSettings;
     const exportSettings = Object.fromEntries(Object.entries({ format, container }).filter(([, v]) => v));
-    const preset = { crop: state.crop, clipDefaults: state.clipDefaults, export: exportSettings };
+    const preset = { crop: state.crop, cleanup: state.cleanup, clipDefaults: state.clipDefaults, export: exportSettings };
     try {
         await api('PUT', `/api/presets/${encodeURIComponent(name)}`, preset);
     } catch (error) {
@@ -1477,6 +1563,7 @@ function applyPreset(name) {
     edit(() => {
         setAllFades({ fadeIn: 0, fadeOut: 0, fadeAudio: true, ...preset.clipDefaults });
         state.crop = { ...NO_CROP, ...preset.crop };
+        state.cleanup = { ...NO_CLEANUP, ...preset.cleanup };
     });
     toast(`Applied “${name}”: ${describePreset(preset)}.`);
 }
@@ -1725,7 +1812,7 @@ async function runExport(overwrite = false) {
                 mediaId: clip.mediaId, in: clip.in, out: clip.out,
                 fadeIn: clip.fadeIn, fadeOut: clip.fadeOut, fadeAudio: clip.fadeAudio,
             })),
-            output: { name, dir, format, container, width, height, fps, overwrite, crop: state.crop },
+            output: { name, dir, format, container, width, height, fps, overwrite, crop: state.crop, cleanup: state.cleanup },
         });
     } catch (error) {
         if (error.status === 409) {

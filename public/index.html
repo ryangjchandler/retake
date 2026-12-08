@@ -110,6 +110,16 @@
                 <button id="crop-reset" class="small ghost">Reset</button>
             </div>
         </div>
+        <div id="cleanup-section" class="crop-section">
+            <h3>Voice cleanup</h3>
+            <label class="check"><input id="cleanup-lowcut" type="checkbox"> Low cut (rumble below 80 Hz)</label>
+            <label class="cleanup-row">Plosives (p, b pops)<select id="cleanup-plosives"><option value="off">Off</option><option value="light">Light</option><option value="medium">Medium</option><option value="strong">Strong</option></select></label>
+            <label class="cleanup-row">Breaths<select id="cleanup-breaths"><option value="off">Off</option><option value="light">Light</option><option value="medium">Medium</option><option value="strong">Strong</option></select></label>
+            <div class="crop-foot">
+                <span class="muted small-text">Applied to exports</span>
+                <button id="cleanup-preview" class="small" title="Play 5 seconds from the playhead with cleanup applied">Preview 5 s</button>
+            </div>
+        </div>
     </aside>
 
     <section class="timeline">

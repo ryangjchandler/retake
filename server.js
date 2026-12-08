@@ -11,9 +11,9 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { checkTools } from './lib/ffmpeg.js';
-import { VIDEO_EXTENSIONS, getMedia, proxyPath, publicInfo, registerMedia, setCacheDir, startProxy, thumbnail, waveform } from './lib/media.js';
-import { FORMATS, cancelJob, getJob, startExport } from './lib/export.js';
+import { FFMPEG, checkTools, run } from './lib/ffmpeg.js';
+import { VIDEO_EXTENSIONS, getMedia, proxyPath, publicInfo, registerMedia, setCacheDir, startProxy, thumbnail, voiceLevel, waveform } from './lib/media.js';
+import { FORMATS, cancelJob, cleanupPreviewArgs, getJob, startExport } from './lib/export.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(ROOT, 'public');
@@ -159,6 +159,19 @@ const routes = [
     ['GET', /^\/api\/media\/(\w+)$/, async (req, res, [, id]) => publicInfo(findMedia(id))],
     ['GET', /^\/api\/media\/(\w+)\/waveform$/, async (req, res, [, id]) => waveform(findMedia(id))],
     ['GET', /^\/api\/media\/(\w+)\/thumbnail$/, async (req, res, [, id]) => sendFile(req, res, await thumbnail(findMedia(id)), 'image/jpeg')],
+    ['GET', /^\/api\/media\/(\w+)\/cleanup-preview$/, async (req, res, [, id], url) => {
+        const media = findMedia(id);
+        if (!media.hasAudio) throw Object.assign(new Error(`${media.name} has no audio`), { status: 400 });
+        const cleanup = JSON.parse(url.searchParams.get('cleanup') || '{}');
+        const start = Math.max(0, Number(url.searchParams.get('start')) || 0);
+        const duration = Math.min(30, Math.max(0.1, Number(url.searchParams.get('duration')) || 5));
+        const wav = await run(FFMPEG, cleanupPreviewArgs(media, cleanup, await voiceLevel(media), start, duration));
+        // ffmpeg can't seek back on a pipe to fill in the WAV sizes, so set them here.
+        const data = wav.indexOf('data', 12);
+        wav.writeUInt32LE(wav.length - 8, 4);
+        if (data > 0) wav.writeUInt32LE(wav.length - data - 8, data + 4);
+        return send(res, 200, wav, { 'Content-Type': 'audio/wav' });
+    }],
     ['POST', /^\/api\/media\/(\w+)\/proxy$/, async (req, res, [, id]) => {
         const media = findMedia(id);
         startProxy(media);

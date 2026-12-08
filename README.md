@@ -25,6 +25,7 @@ Click **Add…** and pick clips, or use **Add whole folder** to bring in a folde
 - **Crop all clips** in the right-hand panel trims pixels off every clip, for example the macOS menu bar from the top. Clicking into the fields shows the whole frame with the cropped area dimmed.
 - **Presets** in the top bar save the crop, the fades from **Apply these fades to every clip**, and the export format and file type, so you can apply them to any project in one step. They are stored in `video-editor/presets/`.
 - **Rename** next to **New** renames the current project.
+- **Voice cleanup** in the right-hand panel turns down rumble (low cut), the low-frequency thump of "p" and "b" sounds (plosives), and breaths between phrases. It applies to exports only; **Preview 5 s** plays five seconds from the playhead with it applied. Thresholds follow each recording's measured speech level, so the same setting suits quiet and loud takes. Breaths are turned down rather than cut to silence. Presets save these settings too.
 
 | Key | Action |
 | --- | --- |
