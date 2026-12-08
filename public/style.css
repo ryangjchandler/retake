@@ -180,6 +180,20 @@ h3 { font-size: 12px; color: var(--muted); margin: 18px 0 8px; font-weight: 600;
 .progress-bar { height: 100%; width: 0; background: var(--accent); transition: width 0.2s; }
 #export-status { word-break: break-all; white-space: pre-wrap; }
 
+.uploads { position: relative; }
+#uploads-toggle { font-variant-numeric: tabular-nums; }
+.uploads-panel { position: absolute; right: 0; top: calc(100% + 8px); width: 380px; max-height: 70vh; overflow-y: auto; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5); z-index: 40; padding: 10px 12px 12px; }
+.uploads-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+.uploads-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.uploads-list li { padding: 8px 0 0; border-top: 1px solid var(--border); }
+.uploads-list li:first-child { border-top: 0; padding-top: 2px; }
+.uploads-list .title { font-weight: 600; }
+.uploads-list .line { color: var(--muted); font-size: 12px; margin: 2px 0 6px; white-space: pre-wrap; }
+.uploads-list .line.error { color: #ff8a8d; }
+.uploads-list .progress-bar.encoding { background: var(--blue); }
+.uploads-list .progress-bar.done { background: #4fd1a1; }
+.uploads-list .actions { display: flex; gap: 6px; margin-top: 6px; }
+.uploads-list .empty-note { color: var(--muted); }
 .toasts { position: fixed; right: 16px; bottom: 16px; display: flex; flex-direction: column; gap: 8px; z-index: 50; }
 .toast { background: var(--panel-2); border: 1px solid var(--border); border-left: 3px solid var(--blue); padding: 10px 14px; border-radius: 6px; max-width: 420px; white-space: pre-wrap; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4); }
 .toast.error { border-left-color: var(--danger); }

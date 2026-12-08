@@ -40,6 +40,12 @@ Click **Add…** and pick clips, or use **Add whole folder** to bring in a folde
 
 Projects save on their own to `video-editor/projects/` and keep paths to your original files, which are never changed. Thumbnails, waveforms, and preview copies are cached in `video-editor/.cache/`, which you can delete at any time.
 
+## Uploading to Bunny Stream
+
+Tick **Upload to Bunny Stream when the export finishes** in the Export dialog. The first time, **Set up…** asks for the library ID and the library's API key (Bunny dashboard: Stream, your library, API). The key is checked when you save it and stays in `video-editor/settings.json`, which git ignores. Setting `BUNNY_STREAM_API_KEY` and `BUNNY_LIBRARY_ID` in the environment works too.
+
+The upload runs in the editor's server, so you can close the dialog, switch projects, or reload the page while it goes. The top bar shows its progress, then Bunny's encoding progress, and a message when the video is ready. Uploads resume from the last chunk after a dropped connection. Cancelling an upload removes the unfinished video from Bunny. Stopping the editor stops any upload in progress.
+
 ## Quality
 
 Exports always read your original files, never the previews.

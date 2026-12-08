@@ -15,12 +15,14 @@ import { fileURLToPath } from 'node:url';
 import { FFMPEG, checkTools, run } from './lib/ffmpeg.js';
 import { VIDEO_EXTENSIONS, getMedia, proxyPath, publicInfo, registerMedia, setCacheDir, startProxy, thumbnail, voiceLevel, waveform } from './lib/media.js';
 import { FORMATS, cancelJob, cleanupPreviewArgs, getJob, startExport } from './lib/export.js';
+import { bunnyStatus, cancelUpload, dismissUpload, listUploads, saveBunnySettings, setSettingsFile, startUpload } from './lib/bunny.js';
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(ROOT, 'public');
 const PROJECTS = path.resolve(process.env.VIDEO_EDITOR_PROJECTS || path.join(ROOT, 'projects'));
 const PRESETS = path.resolve(process.env.VIDEO_EDITOR_PRESETS || path.join(ROOT, 'presets'));
 setCacheDir(path.resolve(process.env.VIDEO_EDITOR_CACHE || path.join(ROOT, '.cache')));
+setSettingsFile(path.resolve(process.env.VIDEO_EDITOR_SETTINGS || path.join(ROOT, 'settings.json')));
 
 const args = process.argv.slice(2);
 const option = (name, fallback) => {
@@ -114,6 +116,7 @@ const routes = [
         formats: FORMATS,
         home: os.homedir(),
         platform: process.platform,
+        bunny: await bunnyStatus(),
         projectsDir: PROJECTS,
     })],
 
@@ -202,6 +205,23 @@ const routes = [
             win32: ['explorer', `/select,${job.output}`],
         }[process.platform] ?? ['xdg-open', path.dirname(job.output)];
         spawn(cmd, args, { stdio: 'ignore', detached: true }).on('error', () => {}).unref();
+        return { ok: true };
+    }],
+    ['PUT', /^\/api\/settings\/bunny$/, async (req) => saveBunnySettings(await readJson(req))],
+    ['GET', /^\/api\/uploads$/, async () => listUploads()],
+    // Uploads take a finished export's ID, so the page can't send arbitrary files.
+    ['POST', /^\/api\/uploads$/, async (req) => {
+        const { exportId, title } = await readJson(req);
+        const job = getJob(exportId);
+        if (job?.state !== 'done') notFound();
+        return startUpload({ file: job.output, title });
+    }],
+    ['POST', /^\/api\/uploads\/([\w-]+)\/cancel$/, async (req, res, [, id]) => {
+        cancelUpload(id);
+        return { ok: true };
+    }],
+    ['DELETE', /^\/api\/uploads\/([\w-]+)$/, async (req, res, [, id]) => {
+        dismissUpload(id);
         return { ok: true };
     }],
     ['POST', /^\/api\/export\/([\w-]+)\/cancel$/, async (req, res, [, id]) => {

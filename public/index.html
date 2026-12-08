@@ -17,6 +17,13 @@
         <span id="save-state" class="muted"></span>
     </div>
     <div class="spacer"></div>
+    <div class="uploads">
+        <button id="uploads-toggle" class="ghost" hidden title="Uploads to Bunny Stream"></button>
+        <div id="uploads-panel" class="uploads-panel" hidden>
+            <div class="uploads-head"><h2>Bunny Stream uploads</h2><button id="bunny-settings-open" class="small ghost">Settings…</button></div>
+            <ul id="uploads-list" class="uploads-list"></ul>
+        </div>
+    </div>
     <button id="undo" class="ghost" title="Undo (⌘Z)">Undo</button>
     <button id="redo" class="ghost" title="Redo (⇧⌘Z)">Redo</button>
     <button id="export-open" class="primary">Export</button>
@@ -185,6 +192,12 @@
                 <label class="field">Frame rate<select id="export-fps"></select></label>
             </div>
             <p id="export-note" class="muted small-text"></p>
+            <fieldset class="formats">
+                <legend>Bunny Stream</legend>
+                <label class="check"><input id="export-upload" type="checkbox"> Upload to Bunny Stream when the export finishes</label>
+                <label class="field" id="export-upload-title-row">Video title<input id="export-upload-title" type="text" spellcheck="false"></label>
+                <p class="muted small-text"><span id="export-bunny-note"></span> <button type="button" id="export-bunny-setup" class="small ghost">Set up…</button></p>
+            </fieldset>
         </div>
         <div id="export-progress" hidden>
             <div class="progress"><div id="export-bar" class="progress-bar"></div></div>
@@ -192,10 +205,26 @@
         </div>
         <div class="modal-actions">
             <div class="spacer"></div>
+            <button type="button" id="export-upload-now" hidden>Upload to Bunny</button>
             <button type="button" id="export-reveal" hidden>Show in Finder</button>
             <button type="button" id="export-close" class="ghost">Close</button>
             <button type="button" id="export-cancel" class="danger" hidden>Cancel export</button>
             <button type="button" id="export-start" class="primary">Export</button>
+        </div>
+    </form>
+</dialog>
+
+<dialog id="bunny-settings" class="modal">
+    <form method="dialog" class="modal-inner">
+        <h2>Bunny Stream</h2>
+        <p class="muted">Exports upload to this video library. Find both values in the Bunny dashboard under Stream, your library, then API.</p>
+        <label class="field">Library ID<input id="bunny-library" type="text" inputmode="numeric" spellcheck="false"></label>
+        <label class="field">API key<input id="bunny-key" type="password" autocomplete="off" spellcheck="false"></label>
+        <p id="bunny-settings-note" class="muted small-text"></p>
+        <div class="modal-actions">
+            <div class="spacer"></div>
+            <button value="cancel" class="ghost">Cancel</button>
+            <button type="button" id="bunny-settings-save" class="primary">Save</button>
         </div>
     </form>
 </dialog>

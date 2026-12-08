@@ -1533,17 +1533,18 @@ function describePreset(preset) {
     parts.push(fades.fadeIn || fades.fadeOut ? `fades ${fades.fadeIn || 0} s in, ${fades.fadeOut || 0} s out` : 'no fades');
     const ex = preset.export || {};
     if (ex.format) parts.push(`${ex.format === 'prores' ? 'ProRes' : 'lossless H.264'} ${(ex.container || 'mov').toUpperCase()}`);
+    if (ex.upload) parts.push('upload to Bunny Stream');
     return parts.join(' · ');
 }
 
 async function savePreset() {
     const name = prompt('Preset name (an existing name is replaced)', state.lastPreset || '')?.trim();
     if (!name) return;
-    // Folder and file name stay per project; everything else is shared.
     // Folder, file name, resolution, and frame rate depend on the project's
-    // recordings, so they stay per project; format and file type are shared.
-    const { format, container } = state.exportSettings;
-    const exportSettings = Object.fromEntries(Object.entries({ format, container }).filter(([, v]) => v));
+    // recordings, so they stay per project; format, file type, and the Bunny
+    // upload choice are shared.
+    const { format, container, upload } = state.exportSettings;
+    const exportSettings = Object.fromEntries(Object.entries({ format, container, upload }).filter(([, v]) => v !== undefined && v !== ''));
     const preset = { crop: state.crop, cleanup: state.cleanup, clipDefaults: state.clipDefaults, export: exportSettings };
     try {
         await api('PUT', `/api/presets/${encodeURIComponent(name)}`, preset);
@@ -1718,6 +1719,7 @@ function showExportForm(form) {
     $('export-start').hidden = !form && exportJob?.state === 'running';
     $('export-cancel').hidden = form || exportJob?.state !== 'running';
     $('export-reveal').hidden = form || exportJob?.state !== 'done';
+    $('export-upload-now').hidden = form || exportJob?.state !== 'done' || Boolean(exportJob?.uploadId) || !bunnyConfigured();
 }
 
 function openExport() {
@@ -1765,6 +1767,10 @@ function openExport() {
     if (sourceRates > 1) exportNotes.push('Clips with a different frame rate are converted to the export frame rate.');
     updateContainers(saved.container);
 
+    $('export-upload').checked = Boolean(saved.upload) && bunnyConfigured();
+    $('export-upload-title').value = state.project;
+    renderBunnyExportOptions();
+
     showExportForm(true);
     $('export').showModal();
 }
@@ -1803,7 +1809,8 @@ async function runExport(overwrite = false) {
     const [width, height] = size.split('x').map(Number);
     const firstRect = cropRect(mediaOf(state.clips[0]));
     const ownSize = size === `${firstRect.w}x${firstRect.h}`;
-    state.exportSettings = { name, dir, format, container, size: ownSize ? '' : size, fps };
+    const upload = $('export-upload').checked;
+    state.exportSettings = { name, dir, format, container, size: ownSize ? '' : size, fps, upload };
     saveSoon();
 
     $('export-start').disabled = true;
@@ -1813,7 +1820,10 @@ async function runExport(overwrite = false) {
                 mediaId: clip.mediaId, in: clip.in, out: clip.out,
                 fadeIn: clip.fadeIn, fadeOut: clip.fadeOut, fadeAudio: clip.fadeAudio,
             })),
-            output: { name, dir, format, container, width, height, fps, overwrite, crop: state.crop, cleanup: state.cleanup },
+            output: {
+                name, dir, format, container, width, height, fps, overwrite, crop: state.crop, cleanup: state.cleanup,
+                upload: upload ? { title: $('export-upload-title').value.trim() || state.project } : null,
+            },
         });
     } catch (error) {
         if (error.status === 409) {
@@ -1841,6 +1851,8 @@ async function pollExport() {
         }
         renderExport();
     }
+    if (exportJob.uploadId) refreshUploads();
+    if (!$('export').open && exportJob.uploadError) toast(`The Bunny upload did not start: ${exportJob.uploadError}`, 'error');
     if (!$('export').open && exportJob.state === 'done') toast(`Export finished:\n${exportJob.output}`);
     if (!$('export').open && exportJob.state === 'error') toast(`Export failed:\n${exportJob.error}`, 'error');
 }
@@ -1855,6 +1867,8 @@ function renderExport() {
         text = `Rendering clip ${job.segment} of ${job.segments} · ${percent}%${job.speed ? ` · ${job.speed}` : ''}${eta}`;
     } else if (job.state === 'done') {
         text = `Saved ${job.output}\n${fmtBytes(job.size)}, rendered in ${fmtDuration(elapsed)}`;
+        if (job.uploadId) text += '\nUploading to Bunny Stream in the background. Follow it from the top bar while you keep editing.';
+        if (job.uploadError) text += `\nThe Bunny upload did not start: ${job.uploadError}`;
     } else if (job.state === 'cancelled') {
         text = 'Export cancelled.';
     } else {
@@ -1877,6 +1891,170 @@ $('export-reveal').addEventListener('click', async () => {
     }
 });
 $('export-cancel').addEventListener('click', () => exportJob && api('POST', `/api/export/${exportJob.id}/cancel`));
+
+// ---------------------------------------------------------------- bunny uploads
+
+// Uploads run in the server, so they carry on while you edit another project
+// or close the tab; this only shows their progress.
+let uploads = [];
+let uploadStates = null; // id -> last state seen, so changes get a toast
+
+const bunnyConfigured = () => Boolean(state.status?.bunny?.configured);
+
+function renderBunnyExportOptions() {
+    const configured = bunnyConfigured();
+    $('export-upload').disabled = !configured;
+    if (!configured) $('export-upload').checked = false;
+    $('export-upload-title-row').hidden = !$('export-upload').checked;
+    $('export-bunny-note').textContent = configured
+        ? `Uploads to library ${state.status.bunny.libraryId} in the background, so you can keep editing.`
+        : 'Add your Bunny Stream library and API key to upload exports.';
+    $('export-bunny-setup').textContent = configured ? 'Change…' : 'Set up…';
+}
+
+$('export-upload').addEventListener('change', renderBunnyExportOptions);
+$('export-bunny-setup').addEventListener('click', openBunnySettings);
+$('bunny-settings-open').addEventListener('click', openBunnySettings);
+
+function openBunnySettings() {
+    const bunny = state.status.bunny;
+    $('bunny-library').value = bunny.libraryId;
+    $('bunny-key').value = '';
+    $('bunny-key').placeholder = bunny.configured ? 'Saved. Leave blank to keep it.' : 'Library API key';
+    $('bunny-settings-note').textContent = bunny.fromEnv
+        ? 'BUNNY_STREAM_API_KEY is set in the environment, so the editor uses that key.'
+        : 'The key stays on this computer in video-editor/settings.json. The browser never sees it.';
+    $('bunny-settings').showModal();
+}
+
+async function saveBunnySettings() {
+    $('bunny-settings-save').disabled = true;
+    try {
+        state.status.bunny = await api('PUT', '/api/settings/bunny', { libraryId: $('bunny-library').value, apiKey: $('bunny-key').value });
+    } catch (error) {
+        return toast(`Could not save the Bunny settings: ${error.message}`, 'error');
+    } finally {
+        $('bunny-settings-save').disabled = false;
+    }
+    $('bunny-settings').close();
+    renderBunnyExportOptions();
+    if ($('export').open && !$('export-form').hidden) {
+        $('export-upload').checked = true;
+        renderBunnyExportOptions();
+    }
+    if ($('export').open && $('export-form').hidden) showExportForm(false);
+    toast(`Connected to Bunny Stream library ${state.status.bunny.libraryId}.`);
+}
+
+$('bunny-settings-save').addEventListener('click', saveBunnySettings);
+for (const id of ['bunny-library', 'bunny-key']) {
+    $(id).addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter') return;
+        e.preventDefault();
+        saveBunnySettings();
+    });
+}
+
+$('export-upload-now').addEventListener('click', async () => {
+    try {
+        const upload = await api('POST', '/api/uploads', { exportId: exportJob.id, title: state.project });
+        exportJob = { ...exportJob, uploadId: upload.id, uploadError: null };
+    } catch (error) {
+        return toast(`Could not start the upload: ${error.message}`, 'error');
+    }
+    renderExport();
+    refreshUploads();
+});
+
+async function refreshUploads() {
+    try {
+        uploads = await api('GET', '/api/uploads');
+    } catch {
+        return;
+    }
+    if (uploadStates) {
+        for (const u of uploads) {
+            const before = uploadStates.get(u.id);
+            if (before === u.state) continue;
+            if (u.state === 'encoding' && before === 'uploading') toast(`“${u.title}” is uploaded. Bunny is encoding it now.`);
+            if (u.state === 'done') toast(`“${u.title}” is ready on Bunny Stream.`);
+            if (u.state === 'error') toast(`Uploading “${u.title}” failed:\n${u.error}`, 'error');
+        }
+    }
+    uploadStates = new Map(uploads.map((u) => [u.id, u.state]));
+    renderUploads();
+}
+
+function uploadDetails(u) {
+    const sent = u.size ? u.sent / u.size : 0;
+    switch (u.state) {
+        case 'uploading': {
+            const eta = u.speed > 0 ? ` · about ${fmtDuration((u.size - u.sent) / u.speed)} left` : '';
+            const speed = u.speed > 0 ? ` · ${fmtBytes(u.speed)}/s` : '';
+            return { progress: sent, text: u.error || `Uploading ${Math.floor(sent * 100)}% · ${fmtBytes(u.sent)} of ${fmtBytes(u.size)}${speed}${eta}` };
+        }
+        case 'encoding':
+            return { progress: u.encodeProgress / 100, kind: 'encoding', text: `Uploaded. Bunny is encoding… ${u.encodeProgress}%` };
+        case 'done':
+            return { progress: 1, kind: 'done', text: `Ready on Bunny Stream\nVideo ID ${u.videoId}` };
+        case 'cancelled':
+            return { progress: sent, text: 'Cancelled. The unfinished video was removed from Bunny.' };
+        default:
+            return { progress: sent, error: true, text: `Failed: ${u.error}` };
+    }
+}
+
+const shortUploadLabel = (u) => (u.state === 'uploading'
+    ? `Uploading ${Math.floor((u.size ? u.sent / u.size : 0) * 100)}%`
+    : `Encoding ${u.encodeProgress}%`);
+
+function renderUploads() {
+    const active = uploads.filter((u) => u.state === 'uploading' || u.state === 'encoding');
+    const toggle = $('uploads-toggle');
+    toggle.hidden = !uploads.length;
+    if (active.length === 1) toggle.textContent = `↑ ${shortUploadLabel(active[0])}`;
+    else if (active.length) toggle.textContent = `↑ ${active.length} uploads`;
+    else toggle.textContent = `Bunny uploads (${uploads.length})`;
+    if ($('uploads-panel').hidden) return;
+
+    const rows = uploads.map((u) => {
+        const details = uploadDetails(u);
+        const bar = el('div', { className: `progress-bar ${details.kind || ''}` });
+        bar.style.width = `${Math.round(details.progress * 100)}%`;
+        const actions = el('div', { className: 'actions' });
+        if (u.state === 'uploading') {
+            const cancel = el('button', { className: 'small danger', textContent: 'Cancel upload' });
+            cancel.onclick = () => confirm(`Stop uploading “${u.title}”?`) && api('POST', `/api/uploads/${u.id}/cancel`).then(refreshUploads);
+            actions.append(cancel);
+        }
+        if (u.videoId && u.state !== 'cancelled') {
+            const copy = el('button', { className: 'small', textContent: 'Copy video ID' });
+            copy.onclick = () => navigator.clipboard.writeText(u.videoId).then(() => toast('Copied the Bunny video ID.'));
+            actions.append(copy);
+        }
+        if (u.state !== 'uploading' && u.state !== 'encoding') {
+            const dismiss = el('button', { className: 'small ghost', textContent: 'Dismiss' });
+            dismiss.onclick = () => api('DELETE', `/api/uploads/${u.id}`).then(refreshUploads);
+            actions.append(dismiss);
+        }
+        return el('li', {},
+            el('div', { className: 'title ellipsis', textContent: u.title, title: u.file }),
+            el('div', { className: `line${details.error ? ' error' : ''}`, textContent: details.text }),
+            el('div', { className: 'progress' }, bar),
+            actions);
+    });
+    if (!rows.length) rows.push(el('li', { className: 'empty-note', textContent: 'No uploads yet.' }));
+    $('uploads-list').replaceChildren(...rows);
+}
+
+$('uploads-toggle').addEventListener('click', (e) => {
+    e.stopPropagation();
+    $('uploads-panel').hidden = !$('uploads-panel').hidden;
+    renderUploads();
+});
+document.addEventListener('click', (e) => {
+    if (!$('uploads-panel').hidden && !e.target.closest('.uploads') && !e.target.closest('dialog')) $('uploads-panel').hidden = true;
+});
 
 // ---------------------------------------------------------------- controls
 
@@ -1998,6 +2176,9 @@ async function init() {
         return;
     }
     if (state.status.platform !== 'darwin') $('export-reveal').textContent = 'Show in folder';
+    renderBunnyExportOptions();
+    refreshUploads();
+    setInterval(refreshUploads, 1500);
     for (const [format, available] of [['lossless', state.status.tools.libx264], ['prores', state.status.tools.prores]]) {
         const input = document.querySelector(`input[name=format][value=${format}]`);
         input.disabled = !available;
