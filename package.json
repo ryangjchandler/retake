@@ -1,0 +1,12 @@
+{
+    "name": "video-editor",
+    "private": true,
+    "type": "module",
+    "description": "Local editor for joining, cutting, and fading screen recordings without recompressing them",
+    "scripts": {
+        "start": "node server.js"
+    },
+    "engines": {
+        "node": ">=20"
+    }
+}

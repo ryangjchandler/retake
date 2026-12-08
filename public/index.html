@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Video Editor</title>
+    <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="topbar">
+    <div class="brand">Video Editor</div>
+    <div class="project">
+        <select id="project-select" title="Project"></select>
+        <button id="project-new" class="ghost" title="New project">New</button>
+        <span id="save-state" class="muted"></span>
+    </div>
+    <div class="spacer"></div>
+    <button id="undo" class="ghost" title="Undo (⌘Z)">Undo</button>
+    <button id="redo" class="ghost" title="Redo (⇧⌘Z)">Redo</button>
+    <button id="export-open" class="primary">Export</button>
+</header>
+
+<main class="workspace">
+    <aside class="panel bin">
+        <div class="panel-head">
+            <h2>Clips</h2>
+            <button id="add-media" class="small">Add…</button>
+        </div>
+        <ul id="media-list" class="media-list"></ul>
+        <div id="media-empty" class="empty">
+            <p>Add a folder of recordings or pick individual clips.</p>
+            <button id="add-media-empty" class="primary">Add clips</button>
+        </div>
+        <div class="panel-foot">
+            <button id="append-all" class="small ghost" title="Append every clip in the bin to the timeline">Append all to timeline</button>
+        </div>
+    </aside>
+
+    <section class="viewer">
+        <div id="stage" class="stage">
+            <div id="stage-message" class="stage-message"></div>
+        </div>
+        <div class="transport">
+            <span id="timecode" class="timecode">00:00:00:00</span>
+            <div class="transport-buttons">
+                <button id="go-start" class="icon" title="Go to start (Home)">⏮</button>
+                <button id="frame-back" class="icon" title="Previous frame (←)">◀︎|</button>
+                <button id="play" class="icon play" title="Play / pause (Space)">▶︎</button>
+                <button id="frame-forward" class="icon" title="Next frame (→)">|▶︎</button>
+                <button id="go-end" class="icon" title="Go to end (End)">⏭</button>
+            </div>
+            <span id="duration" class="timecode muted">00:00:00:00</span>
+        </div>
+    </section>
+
+    <aside class="panel inspector">
+        <div class="panel-head"><h2 id="inspector-title">Clip</h2></div>
+        <div id="inspector-empty" class="inspector-body">
+            <p class="muted">Select a clip on the timeline to trim it or set its fades.</p>
+            <h3>Shortcuts</h3>
+            <dl class="shortcuts">
+                <dt>Space</dt><dd>Play / pause</dd>
+                <dt>← →</dt><dd>Step one frame (⇧ one second)</dd>
+                <dt>↑ ↓</dt><dd>Previous / next cut</dd>
+                <dt>S</dt><dd>Split at playhead</dd>
+                <dt>Q / W</dt><dd>Trim clip start / end to playhead</dd>
+                <dt>⌫</dt><dd>Delete selected clip</dd>
+                <dt>⌘Z / ⇧⌘Z</dt><dd>Undo / redo</dd>
+                <dt>+ / −</dt><dd>Zoom timeline</dd>
+            </dl>
+        </div>
+        <div id="inspector" class="inspector-body" hidden>
+            <div class="field-row"><span class="muted">Source</span><span id="clip-source" class="ellipsis"></span></div>
+            <div class="field-row"><span class="muted">In</span><span id="clip-in" class="mono"></span></div>
+            <div class="field-row"><span class="muted">Out</span><span id="clip-out" class="mono"></span></div>
+            <div class="field-row"><span class="muted">Length</span><span id="clip-length" class="mono"></span></div>
+
+            <h3>Fades</h3>
+            <label class="slider-field">
+                <span>Fade in</span>
+                <input id="fade-in-range" type="range" min="0" max="3" step="0.05">
+                <input id="fade-in" type="number" min="0" step="0.05"><span class="unit">s</span>
+            </label>
+            <label class="slider-field">
+                <span>Fade out</span>
+                <input id="fade-out-range" type="range" min="0" max="3" step="0.05">
+                <input id="fade-out" type="number" min="0" step="0.05"><span class="unit">s</span>
+            </label>
+            <label class="check"><input id="fade-audio" type="checkbox"> Fade audio with picture</label>
+            <button id="fades-all" class="small ghost">Apply these fades to every clip</button>
+
+            <h3>Clip</h3>
+            <div class="button-row">
+                <button id="clip-split" class="small">Split at playhead</button>
+                <button id="clip-delete" class="small danger">Delete</button>
+            </div>
+        </div>
+    </aside>
+
+    <section class="timeline">
+        <div class="timeline-bar">
+            <button id="tl-split" class="small" title="Split at playhead (S)">Split</button>
+            <button id="tl-trim-start" class="small" title="Trim clip start to playhead (Q)">Trim start</button>
+            <button id="tl-trim-end" class="small" title="Trim clip end to playhead (W)">Trim end</button>
+            <button id="tl-delete" class="small" title="Delete selected clip (⌫)">Delete</button>
+            <div class="spacer"></div>
+            <span class="muted small-text">Zoom</span>
+            <input id="zoom" type="range" min="0" max="1000" value="0">
+            <button id="zoom-fit" class="small ghost">Fit</button>
+        </div>
+        <div id="timeline-body" class="timeline-body">
+            <canvas id="timeline-canvas"></canvas>
+            <div id="timeline-scroll" class="timeline-scroll"><div id="timeline-spacer" class="timeline-spacer"></div></div>
+        </div>
+    </section>
+</main>
+
+<dialog id="browser" class="modal">
+    <form method="dialog" class="modal-inner">
+        <h2 id="browser-title">Add clips</h2>
+        <div class="path-row">
+            <button type="button" id="browser-up" class="small" title="Parent folder">↑</button>
+            <input id="browser-path" type="text" spellcheck="false" placeholder="/Users/you/Recordings">
+        </div>
+        <ul id="browser-list" class="browser-list"></ul>
+        <label class="check" id="browser-append-row"><input id="browser-append" type="checkbox" checked> Also append to the end of the timeline</label>
+        <div class="modal-actions">
+            <span id="browser-count" class="muted"></span>
+            <div class="spacer"></div>
+            <button value="cancel" class="ghost">Cancel</button>
+            <button type="button" id="browser-folder" class="small">Add whole folder</button>
+            <button type="button" id="browser-confirm" class="primary">Add selected</button>
+        </div>
+    </form>
+</dialog>
+
+<dialog id="export" class="modal">
+    <form method="dialog" class="modal-inner">
+        <h2>Export</h2>
+        <div id="export-form">
+            <label class="field">File name<input id="export-name" type="text" spellcheck="false"></label>
+            <label class="field">Folder
+                <span class="path-row">
+                    <input id="export-dir" type="text" spellcheck="false">
+                    <button type="button" id="export-browse" class="small">Choose…</button>
+                </span>
+            </label>
+            <fieldset class="formats">
+                <legend>Format</legend>
+                <label class="format"><input type="radio" name="format" value="lossless" checked>
+                    <span><strong>Lossless H.264</strong><br><span class="muted">Every frame identical to the source. Uploads to YouTube, Vimeo, Bunny and others.</span></span>
+                </label>
+                <label class="format"><input type="radio" name="format" value="prores">
+                    <span><strong>ProRes 422 HQ (.mov)</strong><br><span class="muted">Visually lossless editing format. Larger files; best if you will edit it again.</span></span>
+                </label>
+            </fieldset>
+            <label class="field">File type<select id="export-container"></select></label>
+            <div class="two-col">
+                <label class="field">Resolution<select id="export-size"></select></label>
+                <label class="field">Frame rate<select id="export-fps"></select></label>
+            </div>
+            <p id="export-note" class="muted small-text"></p>
+        </div>
+        <div id="export-progress" hidden>
+            <div class="progress"><div id="export-bar" class="progress-bar"></div></div>
+            <p id="export-status" class="muted"></p>
+        </div>
+        <div class="modal-actions">
+            <div class="spacer"></div>
+            <button type="button" id="export-close" class="ghost">Close</button>
+            <button type="button" id="export-cancel" class="danger" hidden>Cancel export</button>
+            <button type="button" id="export-start" class="primary">Export</button>
+        </div>
+    </form>
+</dialog>
+
+<div id="toasts" class="toasts"></div>
+<script type="module" src="/app.js"></script>
+</body>
+</html>

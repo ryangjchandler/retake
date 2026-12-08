@@ -1,0 +1,242 @@
+#!/usr/bin/env node
+/**
+ * Local video editor. Serves the editor UI and a small JSON API that probes,
+ * previews, and renders the original clips with ffmpeg.
+ *
+ *   node video-editor/server.js [--port 4777] [--host 127.0.0.1]
+ */
+import { createReadStream } from 'node:fs';
+import fs from 'node:fs/promises';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { checkTools } from './lib/ffmpeg.js';
+import { VIDEO_EXTENSIONS, getMedia, proxyPath, publicInfo, registerMedia, setCacheDir, startProxy, thumbnail, waveform } from './lib/media.js';
+import { FORMATS, cancelJob, getJob, startExport } from './lib/export.js';
+
+const ROOT = path.dirname(fileURLToPath(import.meta.url));
+const PUBLIC = path.join(ROOT, 'public');
+const PROJECTS = path.resolve(process.env.VIDEO_EDITOR_PROJECTS || path.join(ROOT, 'projects'));
+setCacheDir(path.resolve(process.env.VIDEO_EDITOR_CACHE || path.join(ROOT, '.cache')));
+
+const args = process.argv.slice(2);
+const option = (name, fallback) => {
+    const index = args.indexOf(`--${name}`);
+    return index >= 0 ? args[index + 1] : fallback;
+};
+const PORT = Number(option('port', process.env.PORT || 4777));
+const HOST = option('host', process.env.HOST || '127.0.0.1');
+
+const MIME = {
+    '.html': 'text/html; charset=utf-8',
+    '.js': 'text/javascript; charset=utf-8',
+    '.css': 'text/css; charset=utf-8',
+    '.svg': 'image/svg+xml',
+    '.jpg': 'image/jpeg',
+    '.json': 'application/json',
+    '.mp4': 'video/mp4',
+    '.m4v': 'video/mp4',
+    '.mov': 'video/quicktime',
+    '.webm': 'video/webm',
+};
+
+let tools;
+
+function send(res, status, body, headers = {}) {
+    const json = typeof body !== 'string' && !Buffer.isBuffer(body);
+    res.writeHead(status, { 'Content-Type': json ? 'application/json' : 'text/plain; charset=utf-8', ...headers });
+    res.end(json ? JSON.stringify(body) : body);
+}
+
+async function readJson(req) {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    return chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : {};
+}
+
+function expandHome(value) {
+    return value.startsWith('~') ? path.join(os.homedir(), value.slice(1)) : value;
+}
+
+const naturally = (a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
+
+async function sendFile(req, res, file, type) {
+    const stat = await fs.stat(file);
+    const range = /bytes=(\d*)-(\d*)/.exec(req.headers.range || '');
+    const headers = { 'Content-Type': type || MIME[path.extname(file).toLowerCase()] || 'application/octet-stream', 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-cache' };
+
+    if (!range) {
+        res.writeHead(200, { ...headers, 'Content-Length': stat.size });
+        return createReadStream(file).pipe(res);
+    }
+    let start = range[1] ? Number(range[1]) : stat.size - Number(range[2]);
+    let end = range[1] && range[2] ? Number(range[2]) : stat.size - 1;
+    start = Math.max(0, start);
+    end = Math.min(end, stat.size - 1);
+    if (start > end) return send(res, 416, 'Range not satisfiable', { 'Content-Range': `bytes */${stat.size}` });
+    res.writeHead(206, { ...headers, 'Content-Length': end - start + 1, 'Content-Range': `bytes ${start}-${end}/${stat.size}` });
+    createReadStream(file, { start, end }).pipe(res);
+}
+
+async function listVideos(dir) {
+    const entries = await fs.readdir(dir, { withFileTypes: true });
+    return entries
+        .filter((entry) => entry.isFile() && !entry.name.startsWith('.') && VIDEO_EXTENSIONS.has(path.extname(entry.name).toLowerCase()))
+        .map((entry) => path.join(dir, entry.name))
+        .sort(naturally);
+}
+
+function projectFile(name) {
+    const safe = String(name).trim().replace(/[/\\:]/g, '-');
+    if (!safe || safe.startsWith('.')) throw Object.assign(new Error('Invalid project name'), { status: 400 });
+    return path.join(PROJECTS, `${safe}.json`);
+}
+
+const routes = [
+    ['GET', /^\/api\/status$/, async () => ({
+        tools,
+        formats: FORMATS,
+        home: os.homedir(),
+        projectsDir: PROJECTS,
+    })],
+
+    ['GET', /^\/api\/browse$/, async (req, res, match, url) => {
+        const dir = path.resolve(expandHome(url.searchParams.get('dir') || os.homedir()));
+        const entries = await fs.readdir(dir, { withFileTypes: true });
+        const items = [];
+        for (const entry of entries) {
+            if (entry.name.startsWith('.')) continue;
+            const full = path.join(dir, entry.name);
+            let isDir = entry.isDirectory();
+            if (entry.isSymbolicLink()) isDir = await fs.stat(full).then((s) => s.isDirectory(), () => false);
+            if (isDir) items.push({ name: entry.name, path: full, type: 'dir' });
+            else if (VIDEO_EXTENSIONS.has(path.extname(entry.name).toLowerCase())) items.push({ name: entry.name, path: full, type: 'video' });
+        }
+        items.sort((a, b) => (a.type === b.type ? naturally(a.name, b.name) : a.type === 'dir' ? -1 : 1));
+        return { dir, parent: path.dirname(dir) === dir ? null : path.dirname(dir), items };
+    }],
+
+    // Accepts files and folders; a folder adds every video in it, in name order.
+    ['POST', /^\/api\/media$/, async (req) => {
+        const { paths = [] } = await readJson(req);
+        const files = [];
+        const media = [];
+        const errors = [];
+        for (const value of paths) {
+            const full = path.resolve(expandHome(value));
+            try {
+                const stat = await fs.stat(full);
+                files.push(...(stat.isDirectory() ? await listVideos(full) : [full]));
+            } catch (error) {
+                errors.push({ path: full, error: error.code === 'ENOENT' ? 'File not found' : error.message });
+            }
+        }
+        for (const file of files) {
+            try {
+                media.push(publicInfo(await registerMedia(file)));
+            } catch (error) {
+                errors.push({ path: file, error: error.message });
+            }
+        }
+        return { media, errors };
+    }],
+
+    ['GET', /^\/api\/media\/(\w+)$/, async (req, res, [, id]) => publicInfo(findMedia(id))],
+    ['GET', /^\/api\/media\/(\w+)\/waveform$/, async (req, res, [, id]) => waveform(findMedia(id))],
+    ['GET', /^\/api\/media\/(\w+)\/thumbnail$/, async (req, res, [, id]) => sendFile(req, res, await thumbnail(findMedia(id)), 'image/jpeg')],
+    ['POST', /^\/api\/media\/(\w+)\/proxy$/, async (req, res, [, id]) => {
+        const media = findMedia(id);
+        startProxy(media);
+        return publicInfo(media);
+    }],
+
+    // The preview plays the original file unless it needs a proxy and one is ready.
+    ['GET', /^\/api\/media\/(\w+)\/video$/, async (req, res, [, id]) => {
+        const media = findMedia(id);
+        if (media.proxy.state === 'ready') return sendFile(req, res, proxyPath(media), 'video/mp4');
+        return sendFile(req, res, media.path);
+    }],
+
+    ['POST', /^\/api\/export$/, async (req) => {
+        const body = await readJson(req);
+        return startExport({ ...body, output: { ...body.output, dir: expandHome(String(body.output?.dir || '')) } });
+    }],
+    ['GET', /^\/api\/export\/([\w-]+)$/, async (req, res, [, id]) => getJob(id) ?? notFound()],
+    ['POST', /^\/api\/export\/([\w-]+)\/cancel$/, async (req, res, [, id]) => {
+        cancelJob(id);
+        return { ok: true };
+    }],
+
+    ['GET', /^\/api\/projects$/, async () => {
+        await fs.mkdir(PROJECTS, { recursive: true });
+        const names = (await fs.readdir(PROJECTS)).filter((name) => name.endsWith('.json'));
+        const projects = await Promise.all(names.map(async (name) => ({
+            name: name.slice(0, -5),
+            modified: (await fs.stat(path.join(PROJECTS, name))).mtimeMs,
+        })));
+        return projects.sort((a, b) => b.modified - a.modified);
+    }],
+    ['GET', /^\/api\/projects\/(.+)$/, async (req, res, [, name]) => JSON.parse(await fs.readFile(projectFile(decodeURIComponent(name)), 'utf8'))],
+    ['PUT', /^\/api\/projects\/(.+)$/, async (req, res, [, name]) => {
+        const project = await readJson(req);
+        await fs.mkdir(PROJECTS, { recursive: true });
+        const file = projectFile(decodeURIComponent(name));
+        await fs.writeFile(`${file}.tmp`, JSON.stringify(project, null, 2));
+        await fs.rename(`${file}.tmp`, file);
+        return { ok: true };
+    }],
+    ['DELETE', /^\/api\/projects\/(.+)$/, async (req, res, [, name]) => {
+        await fs.rm(projectFile(decodeURIComponent(name)), { force: true });
+        return { ok: true };
+    }],
+];
+
+function notFound() {
+    throw Object.assign(new Error('Not found'), { status: 404 });
+}
+
+function findMedia(id) {
+    return getMedia(id) ?? notFound();
+}
+
+async function serveStatic(req, res, pathname) {
+    const file = path.join(PUBLIC, path.normalize(pathname === '/' ? '/index.html' : pathname));
+    if (!file.startsWith(PUBLIC)) return send(res, 403, 'Forbidden');
+    try {
+        await sendFile(req, res, file);
+    } catch {
+        send(res, 404, 'Not found');
+    }
+}
+
+const server = http.createServer(async (req, res) => {
+    const url = new URL(req.url, 'http://localhost');
+    try {
+        if (!url.pathname.startsWith('/api/')) return await serveStatic(req, res, url.pathname);
+        for (const [method, pattern, handler] of routes) {
+            const match = pattern.exec(url.pathname);
+            if (match && req.method === method) {
+                const result = await handler(req, res, match, url);
+                if (result !== undefined && !res.headersSent) send(res, 200, result);
+                return;
+            }
+        }
+        send(res, 404, { error: 'Not found' });
+    } catch (error) {
+        const status = error.status || (error.code === 'ENOENT' ? 404 : 500);
+        if (!res.headersSent) send(res, status, { error: error.message });
+        else res.destroy();
+    }
+});
+
+try {
+    tools = await checkTools();
+} catch (error) {
+    console.error(error.message);
+    process.exit(1);
+}
+
+server.listen(PORT, HOST, () => {
+    console.log(`Video editor running at http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT}`);
+});
