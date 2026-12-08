@@ -5,6 +5,7 @@
  *
  *   node video-editor/server.js [--port 4777] [--host 127.0.0.1]
  */
+import { spawn } from 'node:child_process';
 import { createReadStream } from 'node:fs';
 import fs from 'node:fs/promises';
 import http from 'node:http';
@@ -112,6 +113,7 @@ const routes = [
         tools,
         formats: FORMATS,
         home: os.homedir(),
+        platform: process.platform,
         projectsDir: PROJECTS,
     })],
 
@@ -190,6 +192,18 @@ const routes = [
         return startExport({ ...body, output: { ...body.output, dir: expandHome(String(body.output?.dir || '')) } });
     }],
     ['GET', /^\/api\/export\/([\w-]+)$/, async (req, res, [, id]) => getJob(id) ?? notFound()],
+    // Only finished exports can be revealed, so the page can't open arbitrary paths.
+    ['POST', /^\/api\/export\/([\w-]+)\/reveal$/, async (req, res, [, id]) => {
+        const job = getJob(id);
+        if (job?.state !== 'done') notFound();
+        await fs.access(job.output);
+        const [cmd, ...args] = {
+            darwin: ['open', '-R', job.output],
+            win32: ['explorer', `/select,${job.output}`],
+        }[process.platform] ?? ['xdg-open', path.dirname(job.output)];
+        spawn(cmd, args, { stdio: 'ignore', detached: true }).on('error', () => {}).unref();
+        return { ok: true };
+    }],
     ['POST', /^\/api\/export\/([\w-]+)\/cancel$/, async (req, res, [, id]) => {
         cancelJob(id);
         return { ok: true };

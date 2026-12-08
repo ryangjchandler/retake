@@ -1717,6 +1717,7 @@ function showExportForm(form) {
     $('export-start').textContent = form ? 'Export' : 'New export';
     $('export-start').hidden = !form && exportJob?.state === 'running';
     $('export-cancel').hidden = form || exportJob?.state !== 'running';
+    $('export-reveal').hidden = form || exportJob?.state !== 'done';
 }
 
 function openExport() {
@@ -1868,6 +1869,13 @@ $('export-open').addEventListener('click', openExport);
 $('export-close').addEventListener('click', () => $('export').close());
 $('export-browse').addEventListener('click', () => openBrowser('folder'));
 $('export-start').addEventListener('click', () => ($('export-form').hidden ? showExportForm(true) : runExport()));
+$('export-reveal').addEventListener('click', async () => {
+    try {
+        await api('POST', `/api/export/${exportJob.id}/reveal`);
+    } catch (error) {
+        toast(`Could not show the file: ${error.status === 404 ? 'it was moved or deleted' : error.message}`, 'error');
+    }
+});
 $('export-cancel').addEventListener('click', () => exportJob && api('POST', `/api/export/${exportJob.id}/cancel`));
 
 // ---------------------------------------------------------------- controls
@@ -1989,6 +1997,7 @@ async function init() {
         $('stage-message').textContent = 'Cannot reach the editor server. Is it running?';
         return;
     }
+    if (state.status.platform !== 'darwin') $('export-reveal').textContent = 'Show in folder';
     for (const [format, available] of [['lossless', state.status.tools.libx264], ['prores', state.status.tools.prores]]) {
         const input = document.querySelector(`input[name=format][value=${format}]`);
         input.disabled = !available;
