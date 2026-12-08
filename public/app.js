@@ -19,6 +19,10 @@ const state = {
     zoom: 0,
     project: null,
     exportSettings: {},
+    crop: { top: 0, bottom: 0, left: 0, right: 0 }, // fractions of the frame, for every clip
+    clipDefaults: { fadeIn: 0, fadeOut: 0, fadeAudio: true }, // fades new clips start with
+    cropEditing: false,
+    lastPreset: '',
 };
 
 const history = { undo: [], redo: [] };
@@ -120,6 +124,20 @@ function timecode(t) {
     return `${pad2(Math.floor(whole / 3600))}:${pad2(Math.floor((whole % 3600) / 60))}:${pad2(whole % 60)}:${pad2(Math.max(0, frames))}`;
 }
 
+const even = (value) => Math.round(value / 2) * 2;
+const NO_CROP = { top: 0, bottom: 0, left: 0, right: 0 };
+
+/** The area of a frame left after cropping. Keep in sync with cropRect in lib/export.js. */
+function cropRect(m, crop = state.crop) {
+    const x = even(crop.left * m.width);
+    const y = even(crop.top * m.height);
+    const w = Math.max(16, m.width - x - even(crop.right * m.width));
+    const h = Math.max(16, m.height - y - even(crop.bottom * m.height));
+    return { x, y, w: w - (w % 2), h: h - (h % 2) };
+}
+
+const hasCrop = (crop = state.crop) => Object.values(crop).some((v) => v > 0);
+
 /** The end of the last whole frame of a file. */
 const maxOut = (m) => Math.max(1 / m.fps, Math.floor(m.duration * m.fps + 1e-3) / m.fps);
 
@@ -218,7 +236,7 @@ function saveSoon() {
 
 function projectData() {
     return {
-        version: 1,
+        version: 2,
         media: state.bin.map((id) => state.media.get(id).path),
         clips: state.clips.map((clip) => ({
             id: clip.id,
@@ -230,6 +248,8 @@ function projectData() {
             fadeAudio: clip.fadeAudio,
         })),
         export: state.exportSettings,
+        crop: state.crop,
+        clipDefaults: state.clipDefaults,
         zoom: state.zoom,
         time: state.time,
     };
@@ -287,7 +307,12 @@ async function loadProject(name) {
         fadeAudio: clip.fadeAudio !== false,
     }));
     state.bin = [...new Set([...(data.media || []).map((p) => byPath.get(p).id), ...state.clips.map((clip) => clip.mediaId)])];
-    state.exportSettings = data.export || {};
+    state.exportSettings = { ...data.export };
+    // Version 1 always saved the chosen resolution, which would undo a crop by
+    // scaling back up; now an empty size means "the clips' own size".
+    if ((data.version || 1) < 2) delete state.exportSettings.size;
+    state.crop = { ...NO_CROP, ...data.crop };
+    state.clipDefaults = { fadeIn: 0, fadeOut: 0, fadeAudio: true, ...data.clipDefaults };
     state.zoom = data.zoom || 0;
     state.time = clamp(data.time || 0, 0, totalDuration());
     state.selected = null;
@@ -299,6 +324,7 @@ async function loadProject(name) {
     await renderProjects();
     renderBin();
     renderInspector();
+    renderCrop();
     updateUndo();
     showFrame();
     requestRender();
@@ -316,9 +342,16 @@ async function renderProjects() {
 // ---------------------------------------------------------------- preview
 
 const stage = $('stage');
+// The frame is the cropped picture; videos sit inside it, offset by the crop.
+const frame = document.createElement('div');
+frame.className = 'stage-frame';
 const overlay = document.createElement('div');
 overlay.className = 'fade-overlay';
-stage.append(overlay);
+const cropMask = document.createElement('div');
+cropMask.className = 'crop-mask';
+frame.append(overlay, cropMask);
+stage.prepend(frame);
+new ResizeObserver(() => layoutStage()).observe(stage);
 
 // Two players: one shows the current clip while the other waits at the start
 // of the next one, so cuts play without a visible reload.
@@ -329,7 +362,7 @@ const players = [0, 1].map(() => {
     video.addEventListener('loadedmetadata', () => applyPendingSeek(video));
     video.addEventListener('seeked', () => applyPendingSeek(video));
     video.addEventListener('error', () => onPlayerError(video));
-    stage.prepend(video);
+    frame.prepend(video);
     return video;
 });
 let active = 0;
@@ -372,6 +405,43 @@ function frameTime(clip, offset) {
 
 function setActivePlayer(video) {
     players.forEach((p) => p.classList.toggle('active', p === video));
+    layoutStage();
+}
+
+const playerMedia = (video) => {
+    const clip = state.clips.find((c) => c.id === video._clipId);
+    return clip && mediaOf(clip);
+};
+
+/**
+ * Fits the cropped picture in the stage. While the crop is being edited the
+ * whole frame shows, with the area outside the crop dimmed.
+ */
+function layoutStage() {
+    const W = stage.clientWidth;
+    const H = stage.clientHeight;
+    const activeVideo = players.find((p) => p.classList.contains('active'));
+    const m = activeVideo && playerMedia(activeVideo);
+    const place = (node, x, y, w, h) => Object.assign(node.style, { left: `${x}px`, top: `${y}px`, width: `${w}px`, height: `${h}px` });
+    if (!m?.width) {
+        place(frame, 0, 0, W, H);
+        cropMask.hidden = true;
+        return;
+    }
+    const full = { x: 0, y: 0, w: m.width, h: m.height };
+    const shown = state.cropEditing ? full : cropRect(m);
+    const scale = Math.min(W / shown.w, H / shown.h);
+    place(frame, (W - shown.w * scale) / 2, (H - shown.h * scale) / 2, shown.w * scale, shown.h * scale);
+
+    for (const video of players) {
+        const vm = playerMedia(video) || m;
+        const s = scale * (m.width / vm.width);
+        const offset = state.cropEditing ? full : cropRect(vm);
+        place(video, -offset.x * s, -offset.y * s, vm.width * s, vm.height * s);
+    }
+    const rect = cropRect(m);
+    cropMask.hidden = !state.cropEditing;
+    place(cropMask, rect.x * scale, rect.y * scale, rect.w * scale, rect.h * scale);
 }
 
 function onPlayerError(video) {
@@ -404,7 +474,7 @@ function applyFade() {
     }
     const clip = state.clips[loc.index];
     // While trimming, show the frame itself rather than the faded version.
-    const gain = drag?.type?.startsWith('trim') ? 1 : fadeGain(clip, loc.offset);
+    const gain = drag?.type?.startsWith('trim') || state.cropEditing ? 1 : fadeGain(clip, loc.offset);
     overlay.style.opacity = String(1 - gain);
     players[active].volume = clip.fadeAudio !== false ? gain : 1;
 }
@@ -1000,7 +1070,7 @@ function followPlayhead() {
 
 const lastEdit = { key: null, at: 0 };
 
-const snapshot = () => JSON.stringify({ clips: state.clips, bin: state.bin });
+const snapshot = () => JSON.stringify({ clips: state.clips, bin: state.bin, crop: state.crop });
 
 /** Applies a change with undo. Changes with the same key in quick succession undo together. */
 function edit(fn, key = null) {
@@ -1022,9 +1092,11 @@ function afterEdit() {
     state.time = clamp(state.time, 0, totalDuration());
     renderBin();
     renderInspector();
+    renderCrop();
     updateUndo();
     saveSoon();
     showFrame();
+    layoutStage();
     requestRender();
 }
 
@@ -1035,6 +1107,7 @@ function restore(from, to) {
     const data = JSON.parse(from.pop());
     state.clips = data.clips;
     state.bin = data.bin;
+    state.crop = data.crop;
     lastEdit.key = null;
     afterEdit();
 }
@@ -1048,7 +1121,9 @@ function updateUndo() {
 }
 
 function newClip(m) {
-    return { id: uid(), mediaId: m.id, in: 0, out: maxOut(m), fadeIn: 0, fadeOut: 0, fadeAudio: true };
+    const clip = { id: uid(), mediaId: m.id, in: 0, out: maxOut(m), ...state.clipDefaults };
+    normalizeFades(clip);
+    return clip;
 }
 
 /** The clip under the playhead and the frame boundary nearest to it. */
@@ -1255,13 +1330,176 @@ $('fade-audio').addEventListener('change', (e) => {
 $('fades-all').addEventListener('click', () => {
     const clip = selectedClip();
     if (!clip) return;
-    edit(() => {
-        for (const other of state.clips) {
-            Object.assign(other, { fadeIn: clip.fadeIn, fadeOut: clip.fadeOut, fadeAudio: clip.fadeAudio });
-            normalizeFades(other);
-        }
+    applyFades({ fadeIn: clip.fadeIn, fadeOut: clip.fadeOut, fadeAudio: clip.fadeAudio });
+    toast(`Every clip, and clips you add later, now fades in over ${clip.fadeIn.toFixed(2)} s and out over ${clip.fadeOut.toFixed(2)} s.`);
+});
+
+/** Sets the fades of every clip and of clips added later. */
+function setAllFades(fades) {
+    state.clipDefaults = { ...fades };
+    for (const clip of state.clips) {
+        Object.assign(clip, fades);
+        normalizeFades(clip);
+    }
+}
+
+const applyFades = (fades) => edit(() => setAllFades(fades));
+
+// ---------------------------------------------------------------- crop
+
+const CROP_SIDES = ['top', 'bottom', 'left', 'right'];
+
+/** The clip whose pixels the crop fields count in: the first on the timeline. */
+function cropReference() {
+    const m = state.clips.length ? mediaOf(state.clips[0]) : state.media.get(state.bin[0]);
+    return m && !m.missing ? m : null;
+}
+
+function renderCrop() {
+    const m = cropReference();
+    for (const side of CROP_SIDES) {
+        const input = $(`crop-${side}`);
+        input.disabled = !m;
+        if (!m || document.activeElement === input) continue;
+        const size = side === 'top' || side === 'bottom' ? m.height : m.width;
+        input.value = String(even(state.crop[side] * size));
+    }
+    $('crop-reset').disabled = !hasCrop();
+    if (!m) {
+        $('crop-size').textContent = 'Add clips to crop them.';
+        return;
+    }
+    const rect = cropRect(m);
+    $('crop-size').textContent = hasCrop() ? `${m.width}×${m.height} → ${rect.w}×${rect.h}` : `${m.width}×${m.height}, not cropped`;
+}
+
+for (const side of CROP_SIDES) {
+    $(`crop-${side}`).addEventListener('input', (e) => {
+        const m = cropReference();
+        const px = Number(e.target.value);
+        if (!m || !Number.isFinite(px)) return;
+        const vertical = side === 'top' || side === 'bottom';
+        const size = vertical ? m.height : m.width;
+        const opposite = { top: 'bottom', bottom: 'top', left: 'right', right: 'left' }[side];
+        // Always leave at least a tenth of the frame.
+        const max = Math.max(0, 0.9 - state.crop[opposite]);
+        edit(() => {
+            state.crop = { ...state.crop, [side]: clamp(px / size, 0, max) };
+        }, `crop:${side}`);
     });
-    toast(`Every clip now fades in over ${clip.fadeIn.toFixed(2)} s and out over ${clip.fadeOut.toFixed(2)} s.`);
+    $(`crop-${side}`).addEventListener('change', renderCrop);
+}
+
+$('crop-section').addEventListener('focusin', () => {
+    pause();
+    state.cropEditing = true;
+    layoutStage();
+    applyFade();
+});
+$('crop-section').addEventListener('focusout', (e) => {
+    if ($('crop-section').contains(e.relatedTarget)) return;
+    state.cropEditing = false;
+    layoutStage();
+    applyFade();
+});
+$('crop-reset').addEventListener('click', () => edit(() => {
+    state.crop = { ...NO_CROP };
+}));
+
+// ---------------------------------------------------------------- presets
+
+let presets = [];
+
+async function renderPresets() {
+    try {
+        presets = await api('GET', '/api/presets');
+    } catch (error) {
+        toast(`Could not load presets: ${error.message}`, 'error');
+    }
+    const select = $('preset-select');
+    const groups = [new Option('Presets…', '')];
+    if (presets.length) {
+        const apply = document.createElement('optgroup');
+        apply.label = 'Apply to this project';
+        apply.append(...presets.map((p) => new Option(p.name, `apply:${p.name}`)));
+        groups.push(apply);
+    }
+    const manage = document.createElement('optgroup');
+    manage.label = 'Manage';
+    manage.append(new Option('Save current settings as a preset…', 'save'));
+    manage.append(...presets.map((p) => new Option(`Delete “${p.name}”`, `delete:${p.name}`)));
+    groups.push(manage);
+    select.replaceChildren(...groups);
+    select.value = '';
+}
+
+function describePreset(preset) {
+    const parts = [];
+    const crop = { ...NO_CROP, ...preset.crop };
+    const m = cropReference();
+    if (hasCrop(crop)) {
+        const px = (side) => (m ? `${even(crop[side] * (side === 'top' || side === 'bottom' ? m.height : m.width))} px` : `${Math.round(crop[side] * 1000) / 10}%`);
+        parts.push(`crop ${CROP_SIDES.filter((side) => crop[side] > 0).map((side) => `${side} ${px(side)}`).join(', ')}`);
+    } else {
+        parts.push('no crop');
+    }
+    const fades = preset.clipDefaults || {};
+    parts.push(fades.fadeIn || fades.fadeOut ? `fades ${fades.fadeIn || 0} s in, ${fades.fadeOut || 0} s out` : 'no fades');
+    const ex = preset.export || {};
+    if (ex.format) parts.push(`${ex.format === 'prores' ? 'ProRes' : 'lossless H.264'} ${(ex.container || 'mov').toUpperCase()}`);
+    return parts.join(' · ');
+}
+
+async function savePreset() {
+    const name = prompt('Preset name (an existing name is replaced)', state.lastPreset || '')?.trim();
+    if (!name) return;
+    // Folder and file name stay per project; everything else is shared.
+    // Folder, file name, resolution, and frame rate depend on the project's
+    // recordings, so they stay per project; format and file type are shared.
+    const { format, container } = state.exportSettings;
+    const exportSettings = Object.fromEntries(Object.entries({ format, container }).filter(([, v]) => v));
+    const preset = { crop: state.crop, clipDefaults: state.clipDefaults, export: exportSettings };
+    try {
+        await api('PUT', `/api/presets/${encodeURIComponent(name)}`, preset);
+    } catch (error) {
+        return toast(`Could not save the preset: ${error.message}`, 'error');
+    }
+    state.lastPreset = name;
+    toast(`Saved preset “${name}”: ${describePreset(preset)}.`);
+    await renderPresets();
+}
+
+function applyPreset(name) {
+    const preset = presets.find((p) => p.name === name);
+    if (!preset) return;
+    state.lastPreset = name;
+    state.exportSettings = { ...state.exportSettings, ...preset.export };
+    edit(() => {
+        setAllFades({ fadeIn: 0, fadeOut: 0, fadeAudio: true, ...preset.clipDefaults });
+        state.crop = { ...NO_CROP, ...preset.crop };
+    });
+    toast(`Applied “${name}”: ${describePreset(preset)}.`);
+}
+
+async function deletePreset(name) {
+    if (!confirm(`Delete the preset “${name}”? Projects keep their settings.`)) return;
+    try {
+        await api('DELETE', `/api/presets/${encodeURIComponent(name)}`);
+    } catch (error) {
+        toast(`Could not delete the preset: ${error.message}`, 'error');
+    }
+    await renderPresets();
+}
+
+$('preset-select').addEventListener('change', (e) => {
+    const value = e.target.value;
+    e.target.value = '';
+    e.target.blur();
+    const [action, ...rest] = value.split(':');
+    const name = rest.join(':');
+    if (action === 'save') savePreset();
+    if (action === 'apply') applyPreset(name);
+    if (action === 'delete') deletePreset(name);
 });
 
 // ---------------------------------------------------------------- file browser
@@ -1411,10 +1649,16 @@ function openExport() {
     const { libx264, prores } = state.status.tools;
 
     const sizes = new Map();
-    for (const m of used) sizes.set(`${m.width}x${m.height}`, `${m.width}×${m.height} (source)`);
+    const sourceLabel = hasCrop() ? 'cropped' : 'source';
+    for (const m of used) {
+        const { w, h } = cropRect(m);
+        sizes.set(`${w}x${h}`, `${w}×${h} (${sourceLabel})`);
+    }
     const sourceSizes = sizes.size;
     for (const [w, h] of STANDARD_SIZES) if (!sizes.has(`${w}x${h}`)) sizes.set(`${w}x${h}`, `${w}×${h} (scaled)`);
-    fillSelect($('export-size'), sizes, sizes.has(saved.size) ? saved.size : `${first.width}x${first.height}`);
+    const firstRect = cropRect(first);
+    // An empty saved size means "the clips' own size", which follows the crop.
+    fillSelect($('export-size'), sizes, saved.size && sizes.has(saved.size) ? saved.size : `${firstRect.w}x${firstRect.h}`);
 
     const rates = new Map();
     for (const m of used) rates.set(m.fpsRational, `${fmtFps(m.fps)} fps (source)`);
@@ -1469,7 +1713,9 @@ async function runExport(overwrite = false) {
     const size = $('export-size').value;
     const fps = $('export-fps').value;
     const [width, height] = size.split('x').map(Number);
-    state.exportSettings = { name, dir, format, container, size, fps };
+    const firstRect = cropRect(mediaOf(state.clips[0]));
+    const ownSize = size === `${firstRect.w}x${firstRect.h}`;
+    state.exportSettings = { name, dir, format, container, size: ownSize ? '' : size, fps };
     saveSoon();
 
     $('export-start').disabled = true;
@@ -1479,7 +1725,7 @@ async function runExport(overwrite = false) {
                 mediaId: clip.mediaId, in: clip.in, out: clip.out,
                 fadeIn: clip.fadeIn, fadeOut: clip.fadeOut, fadeAudio: clip.fadeAudio,
             })),
-            output: { name, dir, format, container, width, height, fps, overwrite },
+            output: { name, dir, format, container, width, height, fps, overwrite, crop: state.crop },
         });
     } catch (error) {
         if (error.status === 409) {
@@ -1559,6 +1805,28 @@ $('zoom').addEventListener('input', (e) => zoomTo(Number(e.target.value)));
 $('zoom-fit').addEventListener('click', () => zoomTo(0));
 
 $('project-select').addEventListener('change', (e) => loadProject(e.target.value));
+$('project-rename').addEventListener('click', async () => {
+    const to = prompt('Rename project', state.project)?.trim();
+    if (!to || to === state.project) return;
+    // Write any pending changes first, so the file exists and is current.
+    await saveProject();
+    let result;
+    try {
+        result = await api('POST', `${projectUrl(state.project)}/rename`, { to });
+    } catch (error) {
+        return toast(`Could not rename the project: ${error.message}`, 'error');
+    }
+    // Keep the export file name in step when it still followed the project name.
+    if (!state.exportSettings.name || state.exportSettings.name === state.project) {
+        state.exportSettings = { ...state.exportSettings, name: result.name };
+    }
+    state.project = result.name;
+    localStorage.setItem('ve:project', result.name);
+    await saveProject();
+    await renderProjects();
+    toast(`Renamed to “${result.name}”.`);
+});
+
 $('project-new').addEventListener('click', async () => {
     const name = prompt('Name for the new project')?.trim();
     if (!name) return;
@@ -1639,6 +1907,7 @@ async function init() {
         input.disabled = !available;
         if (!available) input.closest('label').title = 'Your ffmpeg build does not include this encoder';
     }
+    renderPresets();
     const projects = await api('GET', '/api/projects');
     const last = localStorage.getItem('ve:project');
     await loadProject(projects.some((p) => p.name === last) ? last : projects[0]?.name || 'Untitled');

@@ -12,6 +12,8 @@
     <div class="project">
         <select id="project-select" title="Project"></select>
         <button id="project-new" class="ghost" title="New project">New</button>
+        <button id="project-rename" class="ghost" title="Rename this project">Rename</button>
+        <select id="preset-select" title="Presets: crop, fades, and export settings you can apply to any project"></select>
         <span id="save-state" class="muted"></span>
     </div>
     <div class="spacer"></div>
@@ -93,6 +95,19 @@
             <div class="button-row">
                 <button id="clip-split" class="small">Split at playhead</button>
                 <button id="clip-delete" class="small danger">Delete</button>
+            </div>
+        </div>
+        <div id="crop-section" class="crop-section">
+            <h3>Crop all clips</h3>
+            <div class="crop-grid">
+                <label>Top<input id="crop-top" type="number" min="0" step="2"></label>
+                <label>Bottom<input id="crop-bottom" type="number" min="0" step="2"></label>
+                <label>Left<input id="crop-left" type="number" min="0" step="2"></label>
+                <label>Right<input id="crop-right" type="number" min="0" step="2"></label>
+            </div>
+            <div class="crop-foot">
+                <span id="crop-size" class="muted small-text"></span>
+                <button id="crop-reset" class="small ghost">Reset</button>
             </div>
         </div>
     </aside>

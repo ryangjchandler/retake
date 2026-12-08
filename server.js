@@ -18,6 +18,7 @@ import { FORMATS, cancelJob, getJob, startExport } from './lib/export.js';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(ROOT, 'public');
 const PROJECTS = path.resolve(process.env.VIDEO_EDITOR_PROJECTS || path.join(ROOT, 'projects'));
+const PRESETS = path.resolve(process.env.VIDEO_EDITOR_PRESETS || path.join(ROOT, 'presets'));
 setCacheDir(path.resolve(process.env.VIDEO_EDITOR_CACHE || path.join(ROOT, '.cache')));
 
 const args = process.argv.slice(2);
@@ -87,10 +88,23 @@ async function listVideos(dir) {
         .sort(naturally);
 }
 
-function projectFile(name) {
+function jsonFile(dir, name) {
     const safe = String(name).trim().replace(/[/\\:]/g, '-');
-    if (!safe || safe.startsWith('.')) throw Object.assign(new Error('Invalid project name'), { status: 400 });
-    return path.join(PROJECTS, `${safe}.json`);
+    if (!safe || safe.startsWith('.')) throw Object.assign(new Error('Invalid name'), { status: 400 });
+    return path.join(dir, `${safe}.json`);
+}
+
+async function writeJson(dir, name, data) {
+    await fs.mkdir(dir, { recursive: true });
+    const file = jsonFile(dir, name);
+    await fs.writeFile(`${file}.tmp`, JSON.stringify(data, null, 2));
+    await fs.rename(`${file}.tmp`, file);
+    return { ok: true };
+}
+
+async function removeJson(dir, name) {
+    await fs.rm(jsonFile(dir, name), { force: true });
+    return { ok: true };
 }
 
 const routes = [
@@ -177,19 +191,32 @@ const routes = [
         })));
         return projects.sort((a, b) => b.modified - a.modified);
     }],
-    ['GET', /^\/api\/projects\/(.+)$/, async (req, res, [, name]) => JSON.parse(await fs.readFile(projectFile(decodeURIComponent(name)), 'utf8'))],
-    ['PUT', /^\/api\/projects\/(.+)$/, async (req, res, [, name]) => {
-        const project = await readJson(req);
-        await fs.mkdir(PROJECTS, { recursive: true });
-        const file = projectFile(decodeURIComponent(name));
-        await fs.writeFile(`${file}.tmp`, JSON.stringify(project, null, 2));
-        await fs.rename(`${file}.tmp`, file);
-        return { ok: true };
+    ['GET', /^\/api\/projects\/(.+)$/, async (req, res, [, name]) => JSON.parse(await fs.readFile(jsonFile(PROJECTS, decodeURIComponent(name)), 'utf8'))],
+    ['PUT', /^\/api\/projects\/(.+)$/, async (req, res, [, name]) => writeJson(PROJECTS, decodeURIComponent(name), await readJson(req))],
+    ['DELETE', /^\/api\/projects\/(.+)$/, async (req, res, [, name]) => removeJson(PROJECTS, decodeURIComponent(name))],
+    ['POST', /^\/api\/projects\/(.+)\/rename$/, async (req, res, [, name]) => {
+        const from = jsonFile(PROJECTS, decodeURIComponent(name));
+        const to = jsonFile(PROJECTS, (await readJson(req)).to);
+        // On a case-insensitive disk (the macOS default) a case-only rename finds itself.
+        const sameFile = from.toLowerCase() === to.toLowerCase();
+        if (!sameFile && await fs.access(to).then(() => true, () => false)) {
+            throw Object.assign(new Error(`A project called ${path.basename(to, '.json')} already exists`), { status: 409 });
+        }
+        await fs.rename(from, to);
+        return { name: path.basename(to, '.json') };
     }],
-    ['DELETE', /^\/api\/projects\/(.+)$/, async (req, res, [, name]) => {
-        await fs.rm(projectFile(decodeURIComponent(name)), { force: true });
-        return { ok: true };
+
+    // Presets hold settings shared across projects: crop, default fades, and export options.
+    ['GET', /^\/api\/presets$/, async () => {
+        await fs.mkdir(PRESETS, { recursive: true });
+        const names = (await fs.readdir(PRESETS)).filter((name) => name.endsWith('.json')).sort(naturally);
+        return Promise.all(names.map(async (name) => ({
+            name: name.slice(0, -5),
+            ...JSON.parse(await fs.readFile(path.join(PRESETS, name), 'utf8')),
+        })));
     }],
+    ['PUT', /^\/api\/presets\/(.+)$/, async (req, res, [, name]) => writeJson(PRESETS, decodeURIComponent(name), await readJson(req))],
+    ['DELETE', /^\/api\/presets\/(.+)$/, async (req, res, [, name]) => removeJson(PRESETS, decodeURIComponent(name))],
 ];
 
 function notFound() {

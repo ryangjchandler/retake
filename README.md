@@ -22,6 +22,9 @@ Click **Add…** and pick clips, or use **Add whole folder** to bring in a folde
 - Drag a clip's edge to trim it, and drag a clip to reorder it. Everything after it moves up, so there are no gaps.
 - Drag the white dots at the top corners of a clip to set its fade in and fade out, or type exact lengths in the panel on the right. **Apply these fades to every clip** copies them to the whole timeline.
 - Drag clips in from the bin, or double-click one to append it.
+- **Crop all clips** in the right-hand panel trims pixels off every clip, for example the macOS menu bar from the top. Clicking into the fields shows the whole frame with the cropped area dimmed.
+- **Presets** in the top bar save the crop, the fades from **Apply these fades to every clip**, and the export format and file type, so you can apply them to any project in one step. They are stored in `video-editor/presets/`.
+- **Rename** next to **New** renames the current project.
 
 | Key | Action |
 | --- | --- |
@@ -42,6 +45,10 @@ Exports always read your original files, never the previews.
 
 - **Lossless H.264** keeps every frame bit-for-bit identical to the source, except frames inside a fade, which have to be redrawn. YouTube, Vimeo, and Bunny accept it. Files are larger than the originals because nothing is compressed away.
 - **ProRes 422 HQ** is the usual editing format. Choose it if you will edit the export again in another app.
+
+Cropping copies the kept pixels unchanged, so a cropped export is still lossless. The export resolution defaults to the cropped size.
+
+Lossless H.264 uses x264's fastest preset. Lossless frames are identical at every preset; slower presets only make the file smaller, at roughly three times the export time.
 
 Lossless H.264 can be saved as MOV (the default) or MP4; ProRes is MOV only. MOV audio is uncompressed 24-bit PCM. MP4 can't reliably hold uncompressed audio, so MP4 exports use ALAC, which decodes to exactly the same samples. Clips with a different resolution or frame rate from the export settings are scaled or converted to match, so record every take with the same settings to keep the export lossless.
 
