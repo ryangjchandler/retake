@@ -1,0 +1,7 @@
+services:
+  retake:
+    command: node server.js --host 127.0.0.1 --port "$PORT"
+    health: /api/status
+    portal:
+      title: Retake
+      description: Add the sample clips in ~/retake-samples to try the editor.

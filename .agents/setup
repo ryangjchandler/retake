@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Prepares an Amp orb to run Retake. Retake has no npm dependencies; it needs
+# Node 20.12+ and an ffmpeg build with libx264, ProRes, and ALAC encoders.
+set -euo pipefail
+
+step() { printf '\n==> %s\n' "$*"; SECONDS=0; }
+done_step() { printf '    done in %ss\n' "$SECONDS"; }
+
+step "Checking Node"
+node -e '
+const [major, minor] = process.versions.node.split(".").map(Number);
+if (major < 20 || (major === 20 && minor < 12)) {
+    console.error(`Retake needs Node 20.12 or newer, found ${process.versions.node}`);
+    process.exit(1);
+}
+console.log(`    Node ${process.versions.node}`);
+'
+done_step
+
+step "Checking ffmpeg"
+has_encoders() {
+    command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null || return 1
+    local encoders
+    encoders="$(ffmpeg -hide_banner -encoders 2>/dev/null)"
+    for encoder in libx264 prores_ks alac; do
+        grep -q " $encoder " <<<"$encoders" || return 1
+    done
+}
+if ! has_encoders; then
+    sudo apt-get update -qq
+    sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends ffmpeg
+    has_encoders || { echo "ffmpeg is missing libx264, ProRes, or ALAC" >&2; exit 1; }
+fi
+ffmpeg -version | head -n 1 | sed 's/^/    /'
+done_step
+
+# Three short 1080p takes with a speech-like waveform, so the editor has
+# something to load in an orb without real recordings.
+step "Creating sample clips in ~/retake-samples"
+samples="$HOME/retake-samples"
+mkdir -p "$samples"
+for take in 1 2 3; do
+    file="$samples/take-$take.mp4"
+    [ -s "$file" ] && continue
+    ffmpeg -hide_banner -loglevel error -y \
+        -f lavfi -i "testsrc2=size=1920x1080:rate=30:duration=8" \
+        -f lavfi -i "sine=frequency=$((180 + take * 40)):sample_rate=48000:duration=8" \
+        -af "volume='0.2+0.6*abs(sin(t*$take*1.3))':eval=frame" \
+        -c:v libx264 -preset veryfast -crf 30 -pix_fmt yuv420p \
+        -c:a aac -b:a 192k -shortest "$file.tmp.mp4"
+    mv "$file.tmp.mp4" "$file"
+done
+ls -1 "$samples" | sed 's/^/    /'
+done_step

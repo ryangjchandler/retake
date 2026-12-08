@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Runs each time an orb wakes. Retake has nothing to reconnect, so this only
+# confirms the tools setup installed are still there.
+set -euo pipefail
+
+for tool in node ffmpeg ffprobe; do
+    command -v "$tool" >/dev/null || { echo "$tool is missing; rerun .agents/setup" >&2; exit 1; }
+done
